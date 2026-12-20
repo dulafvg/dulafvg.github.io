@@ -46,6 +46,8 @@
     async signInGoogle() { return this._login('prova.google@dula', ''); },
     async signInEmail(email, pw) { if (!/.+@.+\..+/.test(email) || (pw || '').length < 6) return { error: 'Controlla email e password (almeno 6 caratteri).' }; return this._login(email, ''); },
     async signUpEmail(email, pw) { return this.signInEmail(email, pw); },
+    async joinWithUsername(u, avatar) { this.st.user = this.me = { id: 'me', email: '', anon: true, display_name: '', username: null, age_band: null, home_town: 'Udine', radius_km: 40, likes: [], taste: {}, avatar, pr_handle: null, created_at: new Date().toISOString() }; return this.saveProfile({ username: u }); },
+    async linkGoogle() { if (this.me) { this.me.anon = false; this.save(); } return { ok: true }; },
     async resetPw() { return { ok: true, msg: 'Nella versione di prova non parte nessuna email.' }; },
     async signOut() { if (this.me && this.me.email && this.me.username) (this.st.known = this.st.known || {})[this.me.email] = this.me; this.st.user = this.me = null; this.save(); },
     async saveProfile(p) { Object.assign(this.me, p); if (this.me.username && !this.me.card_no) this.me.card_no = DEMO_MEMBERS + 1; this.st.user = this.me; this.save(); return { ok: true }; },
@@ -166,7 +168,7 @@
       await this._session(data.session);
       this.sb.auth.onAuthStateChange((ev, s) => {
         if (ev === 'PASSWORD_RECOVERY') { setTimeout(() => window.dispatchEvent(new Event('dula:recovery')), 300); return; }
-        if (ev === 'SIGNED_IN' && s && (!this.me || this.uid !== s.user.id)) this._session(s).then(() => window.dispatchEvent(new Event('dula:auth')));
+        if (ev === 'SIGNED_IN' && s && !this._joining && (!this.me || this.uid !== s.user.id)) this._session(s).then(() => window.dispatchEvent(new Event('dula:auth')));
         if (ev === 'SIGNED_OUT' && this.uid) { this.me = null; this.uid = null; window.dispatchEvent(new Event('dula:auth')); }
       });
       return this;
@@ -176,7 +178,7 @@
       if (!s) return;
       let { data: p } = await this.sb.from('profiles').select('*').eq('id', this.uid).maybeSingle();
       if (!p) { await new Promise(r => setTimeout(r, 800)); ({ data: p } = await this.sb.from('profiles').select('*').eq('id', this.uid).maybeSingle()); }
-      this.me = Object.assign(p || { id: this.uid }, { email: s.user.email });
+      this.me = Object.assign(p || { id: this.uid }, { email: s.user.email, anon: !!s.user.is_anonymous });
       const [g, c, r] = await Promise.all([
         this.sb.from('going').select('event_id,via_pr').eq('user_id', this.uid),
         this.sb.from('checkins').select('event_id,created_at,events(night,venue_id)').eq('user_id', this.uid),
@@ -196,6 +198,17 @@
       if (!data.session) return { ok: true, msg: "Ti abbiamo mandato un'email: aprila per confermare e poi accedi." };
       await this._session(data.session); return { ok: true };
     },
+    // Si entra con il solo username: account anonimo di Supabase, che resta su questo telefono finché non colleghi Google.
+    async joinWithUsername(u, avatar) {
+      this._joining = true;
+      try {
+        const { data, error } = await this.sb.auth.signInAnonymously();
+        if (error) return { error: /disabled|not enabled|anonymous/i.test(error.message) ? 'Ingresso con username non disponibile adesso. Riprova tra poco.' : /rate|many|limit/i.test(error.message) ? 'Troppi ingressi da questa rete. Riprova tra un po\'.' : 'Ingresso non riuscito. Riprova.' };
+        await this._session(data.session);
+        return await this.saveProfile({ username: u, avatar });
+      } finally { this._joining = false; }
+    },
+    async linkGoogle() { const { error } = await this.sb.auth.linkIdentity({ provider: 'google', options: { redirectTo: this.redirect() } }); return error ? { error: /already|exists|linked/i.test(error.message) ? 'Questo Google è già collegato a un altro account Dulà.' : 'Collegamento non riuscito. Riprova.' } : { ok: true }; },
     async resetPw(email) { const { error } = await this.sb.auth.resetPasswordForEmail(email, { redirectTo: this.redirect() }); return error ? { error: 'Invio non riuscito. Riprova tra qualche minuto.' } : { ok: true, msg: "Se l'email ha un account, trovi il link per cambiare password." }; },
     async signOut() { await this.sb.auth.signOut(); this.me = null; },
     async saveProfile(p) { const { data, error } = await this.sb.from('profiles').update(p).eq('id', this.uid).select('card_no').maybeSingle(); if (error) return { error: /username/.test(error.message) ? 'Username già preso.' : 'Salvataggio non riuscito.' }; Object.assign(this.me, p); if (data && data.card_no) this.me.card_no = data.card_no; return { ok: true }; },

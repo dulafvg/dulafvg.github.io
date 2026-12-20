@@ -75,7 +75,7 @@
     if (mapInst) { mapInst.destroy(); mapInst = null; }
     document.body.style.overflow = '';
     const parts = location.hash.replace(/^#\/?/, '').split('/').map(p => { try { return decodeURIComponent(p); } catch (e) { return p; } });
-    const me = S().me, ready = !!(me && me.username && me.age_band), r = parts[0] || '';
+    const me = S().me, ready = !!(me && me.username), r = parts[0] || '';
     window.scrollTo({ top: 0, behavior: 'instant' });
     $('#preBar').hidden = !(ready && S().admin && !S().isOpen());
     if (r === 'invito' && parts[1]) { if (!me || parts[1].toLowerCase() !== me.username) setInvite(parts[1]); location.replace('#/'); return; }
@@ -119,20 +119,20 @@
     const yr = D.now().getFullYear(), pre = !S().isOpen(), g = S().gate || {}, inv = getInvite();
     const at = g.opens_at && new Date(g.opens_at) > D.now() ? g.opens_at : null;
     main.innerHTML = `<div class="land">
-      <div class="land-top"><span class="logo">dulà<i></i></span><button class="btn gh sm" type="button" data-auth>Entra</button></div>
+      <div class="land-top"><span class="logo">dulà<i></i></span><button class="btn gh sm" type="button" data-auth="login">Ho già un account</button></div>
       <section class="hero">
         <div>
           ${pre ? `<p class="pre">${inv ? `@${esc(inv)} ti ha invitato` : 'Pre-apertura'}</p>` : ''}
           <h1 class="x">Dove si va stasera?</h1>
           <p class="lead">Tutte le serate del Friuli Venezia Giulia in un posto: discoteche, live, aperitivi e feste in piazza. Entri e la serata giusta per te è già lì.</p>
           ${pre ? `<p class="pre-note">${at ? 'Apriamo ' + esc(fmtDT(at)) + '. ' : 'Apriamo a breve. '}Entra adesso: prenoti il tuo username e prendi la tessera da fondatore numerata${g.members > 20 ? `, come altre ${fmtN(g.members)} persone` : ''}.</p>` : ''}
-          <div class="cta"><button class="btn gbtn" type="button" data-google>${I.google}Entra con Google</button><button class="btn gh" type="button" data-auth="email">Entra con email</button></div>
-          <p class="friul">${pre ? 'Gratis. Chi entra prima ha il numero più basso.' : 'Gratis. Bastano 30 secondi.'}</p>
+          ${joinHtml('h')}
+          <p class="friul">${pre ? 'Gratis. Chi entra prima ha il numero più basso.' : 'Gratis, senza email né password.'}</p>
         </div>
         <div class="hero-map"><div id="heroMap" style="position:absolute;inset:0"></div><div class="count"><b>${evs.length ? evs.length + ' ' + pl(evs.length, 'serata', 'serate') : 'Nuove serate'}</b><span class="mu">${evs.length ? 'stasera in ' + nv + ' ' + pl(nv, 'locale', 'locali') : 'ogni giorno'}, da Lignano a Trieste</span></div></div>
       </section>
       <section class="sec"><h2 class="x" style="margin-bottom:14px">Come funziona</h2>
-        <ol class="steps"><li><b>Entra</b>Con Google, oppure con email e password.</li><li><b>Dici cosa ti piace</b>La tua età, da dove parti e la musica che ascolti.</li><li><b>Esci</b>Ogni sera ti proponiamo la serata migliore per te e vedi quali amici ci vanno.</li></ol>
+        <ol class="steps"><li><b>Scegli lo username</b>Niente email, niente password: in dieci secondi sei dentro.</li><li><b>Fatti l'avatar</b>Capelli, felpa, pantaloni e scarpe. È quello che vedono gli amici e la classifica.</li><li><b>Esci</b>Ogni sera ti proponiamo la serata migliore per te e vedi quali amici ci vanno.</li></ol>
       </section>
       ${sample.length ? `<section class="sec"><div class="sec-h"><h2 class="x">Stasera, per esempio</h2></div><div class="list">${sample.map(e => evRow(e)).join('')}</div></section>` : ''}
       <section class="sec"><div class="teasers">
@@ -140,19 +140,67 @@
         <div class="teaser c"><span class="big" style="color:var(--lime)">N.1</span><h3 class="x">Classifica del mese</h3><p class="mu" style="margin:8px 0 0">Fai check-in alle serate e sali. Il primo del mese prende un badge che resta sul profilo.</p></div>
         <div class="teaser p"><span class="big">PR</span><h3 class="x">Fai il PR?</h3><p class="mu" style="margin:8px 0 0">Un link per ogni serata, i tuoi prezzi in vista e la classifica dei PR. Chi vince ha la grafica pronta per Instagram e TikTok.</p></div>
       </div></section>
-      <section class="sec" style="text-align:center"><h2 class="x">Allora, dove si va?</h2><div class="cta row wrap" style="justify-content:center;margin-top:18px"><button class="btn gbtn" type="button" data-google>${I.google}Entra con Google</button><button class="btn gh" type="button" data-auth="email">Entra con email</button></div></section>
+      <section class="sec" style="text-align:center"><h2 class="x">Allora, dove si va?</h2>${joinHtml('b')}</section>
       <footer class="foot"><span>Dulà, le serate del Friuli Venezia Giulia</span><a href="#/privacy">Privacy</a></footer>
     </div>`;
+    bindJoin(main);
     const m = D.Map($('#heroMap'), { geo: S().geo, towns: S().towns, mini: true });
     m.setPins(pinsFor(t)); mapInst = m;
   }
 
-  /* ================= accesso ================= */
+  /* ================= ingresso: basta uno username ================= */
+  const cleanU = v => String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/^@+/, '').replace(/\s+/g, '.').replace(/[^a-z0-9._]/g, '').slice(0, 20);
+  function joinHtml(k, val, label) {
+    return `<form class="join" data-join novalidate><label class="join-l" for="ju${k}">Scegli il tuo username</label>
+      <div class="join-row"><span class="join-in"><span aria-hidden="true">@</span><input id="ju${k}" name="u" maxlength="20" value="${esc(val || '')}" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="go" placeholder="come.ti.chiamano"></span><button class="btn" type="submit">${label || 'Entra'}</button></div>
+      <p class="join-msg" role="status" aria-live="polite"></p></form>`;
+  }
+  function bindJoin(root) {
+    $$('[data-join]', root).forEach(f => {
+      const inp = f.u, msg = $('.join-msg', f), go = $('button[type=submit]', f), label = go.textContent; let tm;
+      const say = (t, ok) => { msg.textContent = t; msg.classList.toggle('ok', !!ok); };
+      inp.oninput = () => {
+        const c = cleanU(inp.value); if (c !== inp.value) inp.value = c;
+        clearTimeout(tm); if (c.length < 3) { say(c ? 'Almeno 3 caratteri.' : ''); return; }
+        tm = setTimeout(async () => { const free = await S().usernameFree(c); if (inp.value === c) say(free ? `@${c} è libero.` : `@${c} è già preso. Provane un altro.`, free); }, 350);
+      };
+      f.onsubmit = async e => {
+        e.preventDefault(); clearTimeout(tm);
+        const u = cleanU(inp.value);
+        if (!/^[a-z0-9._]{3,20}$/.test(u)) { say('Da 3 a 20 caratteri: lettere, numeri, punto e trattino basso.'); inp.focus(); return; }
+        go.disabled = true; go.textContent = 'Un attimo...';
+        const done = () => { go.disabled = false; go.textContent = label; };
+        if (!(await S().usernameFree(u))) { done(); say(`@${u} è già preso. Provane un altro.`); inp.focus(); return; }
+        const me = S().me;
+        const r = me ? await S().saveProfile({ username: u, avatar: me.avatar && Object.keys(me.avatar).length ? me.avatar : D.randomAvatar(u) }) : await S().joinWithUsername(u, D.randomAvatar(u + ':' + Date.now()));
+        done();
+        if (r.error) { say(r.error); if (!me && S().me) route(); return; }
+        const inv = getInvite(); if (inv && inv !== u) { try { await S().setInviter(inv); } catch (x) {} }
+        closeSheet(true); S().ping();
+        if (location.hash.replace(/^#\/?/, '')) location.hash = '#/'; else route();
+        D.toast(closed() ? 'Sei dentro. Ecco la tua tessera.' : `Sei dentro, @${u}.`);
+        setTimeout(() => { if (S().me && S().me.username === u) openAvatar(true); }, 700);
+      };
+      if (inp.value) inp.oninput();
+    });
+  }
   function openAuth(mode, why) {
-    let signup = mode === 'signup';
-    const demo = S().mode === 'demo';
+    if (mode === 'login' || mode === 'email') return openLogin(mode, why);
     openSheet(`<div class="sheet-pad"><h2 class="x" id="sheetTitle">Entra in Dulà</h2>
-      <p class="mu" style="margin:8px 0 20px">${esc(why || 'Un account per salvare le serate, vedere gli amici e finire in classifica.')}</p>
+      <p class="mu" style="margin:8px 0 18px">${esc(why || 'Ti basta uno username. Niente email, niente password.')}</p>
+      ${joinHtml('s')}
+      <p class="sm mu" style="margin-top:20px">Hai già un account? <button class="lk" type="button" data-auth="login">Accedi con Google o email</button></p>
+      <p class="xs fa" style="margin-top:16px">Entrando accetti la <a href="#/privacy">privacy</a> di Dulà. Serve avere almeno 14 anni.</p></div>`, root => {
+      bindJoin(root); setTimeout(() => { const i = $('[data-join] input', root); if (i) i.focus(); }, 60);
+    });
+  }
+
+  /* ================= accesso per chi ha già un account ================= */
+  function openLogin(mode, why) {
+    let signup = false;
+    const demo = S().mode === 'demo';
+    openSheet(`<div class="sheet-pad"><h2 class="x" id="sheetTitle">Accedi</h2>
+      <p class="mu" style="margin:8px 0 20px">${esc(why || 'Per chi è già entrato con Google o con email.')}</p>
       ${demo ? '<p class="box sm" style="margin:0 0 16px">Versione di prova: non si crea nessun account vero. Va bene qualsiasi email.</p>' : ''}
       <button class="btn gbtn wide" type="button" data-google>${I.google}Continua con Google</button>
       <div class="or">oppure con email</div>
@@ -165,9 +213,9 @@
       <div class="row wrap" style="justify-content:space-between;margin-top:16px"><button class="lk" type="button" id="authSwap"></button><button class="lk" type="button" id="authForgot">Password dimenticata?</button></div>
       <p class="xs fa" style="margin-top:22px">Entrando accetti la <a href="#/privacy">privacy</a> di Dulà. Serve avere almeno 14 anni.</p></div>`, root => {
       const f = $('#authF', root), err = $('#authErr', root), go = $('#authGo', root), swap = $('#authSwap', root);
-      const paint = () => { $('#sheetTitle').textContent = signup ? 'Crea il tuo account' : 'Entra in Dulà'; go.textContent = signup ? 'Crea account' : 'Accedi'; swap.textContent = signup ? 'Hai già un account? Accedi' : 'Prima volta? Crea un account'; f.pw.autocomplete = signup ? 'new-password' : 'current-password'; $('#authForgot', root).hidden = signup; err.textContent = ''; };
+      const paint = () => { go.textContent = 'Accedi'; swap.textContent = 'Prima volta? Ti basta uno username'; f.pw.autocomplete = 'current-password'; err.textContent = ''; };
       paint();
-      swap.onclick = () => { signup = !signup; paint(); };
+      swap.onclick = () => openAuth('choose');
       $('#authForgot', root).onclick = async () => { const em = f.email.value.trim(); if (!em) { err.textContent = 'Scrivi prima la tua email qui sopra.'; return; } const r = await S().resetPw(em); err.style.color = r.error ? '' : 'var(--mute)'; err.textContent = r.error || r.msg; };
       f.onsubmit = async ev2 => {
         ev2.preventDefault(); err.style.color = '';
@@ -197,47 +245,16 @@
     });
   }
 
-  /* ================= primo accesso: una schermata sola ================= */
+  /* ================= primo accesso con Google o email: manca solo lo username ================= */
   function viewOnboarding() {
-    const me = S().me, towns = Object.keys(S().towns).sort((a, b) => a.localeCompare(b, 'it'));
-    let age = me.age_band || '';
-    const likes = new Set(me.likes || []);
-    const sugg = me.username || D.norm(first(me) || (me.email || '').split('@')[0]).slice(0, 14) + (D.hsh(me.id || me.email || 'x') % 90 + 10);
+    const me = S().me, sugg = cleanU(D.norm(first(me) || (me.email || '').split('@')[0]).slice(0, 14));
     main.innerHTML = `<div class="onb"><span class="logo">dulà<i></i></span>
-      <h1 class="x" style="font-size:clamp(34px,8vw,50px);margin:28px 0 8px">Ci siamo quasi</h1>
-      <p class="mu" style="margin-bottom:28px">Poche risposte e ti mostriamo le serate giuste per te.</p>
-      <form id="onbF" novalidate>
-        <div class="field"><span id="ageL">Quanti anni hai?</span><div class="pills" role="group" aria-labelledby="ageL" id="agePick">${['14-15', '16-17', '18+'].map(a => `<button type="button" aria-pressed="${age === a}" data-v="${a}">${a}</button>`).join('')}</div><small class="fa">Ti mostriamo solo le serate dove puoi entrare. <button type="button" class="lk" id="u14">Ho meno di 14 anni</button></small></div>
-        <label class="field"><span>Da dove parti di solito?</span><select name="town">${towns.map(t => `<option${t === (me.home_town || 'Udine') ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select><small class="fa">Scegli il posto più vicino a casa tua.</small></label>
-        <label class="field"><span>Fin dove ti sposti? <b id="radV">${me.radius_km || 40} km</b></span><input type="range" name="radius" min="10" max="120" step="5" value="${me.radius_km || 40}"></label>
-        <div class="field"><span id="likL">Che serate ti piacciono? <small class="fa">Facoltativo</small></span><div class="pills" role="group" aria-labelledby="likL" id="likePick">${D.PICK.map(g => `<button type="button" aria-pressed="${likes.has(g)}" data-v="${g}">${D.GENRES[g]}</button>`).join('')}</div></div>
-        <label class="field"><span>Come ti chiami?</span><input type="text" name="name" maxlength="30" value="${esc(me.display_name || '')}" autocomplete="given-name" required></label>
-        <label class="field"><span>Il tuo username</span><input type="text" name="user" maxlength="20" value="${esc(sugg)}" autocapitalize="off" autocomplete="username" spellcheck="false" required><small class="fa">Lo usano i tuoi amici per aggiungerti. Lettere minuscole, numeri, punto e trattino basso.</small></label>
-        <p class="err" id="onbErr" role="alert"></p>
-        <button class="btn wide" type="submit" id="onbGo">Vai alle serate</button>
-      </form>
+      <h1 class="x" style="font-size:clamp(34px,8vw,50px);margin:28px 0 8px">Ultima cosa</h1>
+      <p class="mu">Lo username lo usano gli amici per aggiungerti.</p>
+      ${joinHtml('o', sugg.length >= 3 ? sugg : '', 'Vai alle serate')}
       <p class="xs fa" style="margin-top:18px">Hai sbagliato account? <button class="lk" type="button" id="onbOut">Esci</button></p></div>`;
-    const f = $('#onbF'), err = $('#onbErr');
-    $('#agePick').onclick = e => { const b = e.target.closest('button'); if (!b) return; age = b.dataset.v; $$('#agePick button').forEach(x => x.setAttribute('aria-pressed', x === b)); err.textContent = ''; $('#onbGo').disabled = false; };
-    $('#likePick').onclick = e => { const b = e.target.closest('button'); if (!b) return; const v = b.dataset.v; likes.has(v) ? likes.delete(v) : likes.add(v); b.setAttribute('aria-pressed', likes.has(v)); };
-    f.radius.oninput = () => { $('#radV').textContent = f.radius.value + ' km'; };
-    $('#u14').onclick = () => { age = ''; $$('#agePick button').forEach(x => x.setAttribute('aria-pressed', false)); err.textContent = 'Dulà è per chi ha almeno 14 anni. Ti aspettiamo più avanti.'; $('#onbGo').disabled = true; };
+    bindJoin(main);
     $('#onbOut').onclick = async () => { await S().signOut(); route(); };
-    f.onsubmit = async e => {
-      e.preventDefault(); err.textContent = '';
-      const u = f.user.value.trim().toLowerCase().replace(/^@/, ''), name = f.name.value.trim();
-      if (!age) { err.textContent = 'Scegli la tua età.'; return; }
-      if (!name) { err.textContent = 'Scrivi il tuo nome.'; f.name.focus(); return; }
-      if (!/^[a-z0-9._]{3,20}$/.test(u)) { err.textContent = 'Username: da 3 a 20 tra lettere minuscole, numeri, punto e trattino basso.'; f.user.focus(); return; }
-      $('#onbGo').disabled = true;
-      if (u !== me.username && !(await S().usernameFree(u))) { err.textContent = 'Questo username è già preso. Provane un altro.'; $('#onbGo').disabled = false; return; }
-      const av = me.avatar && Object.keys(me.avatar).length ? me.avatar : D.randomAvatar(u);
-      const r = await S().saveProfile({ display_name: name, username: u, age_band: age, home_town: f.town.value, radius_km: +f.radius.value, likes: [...likes], avatar: av });
-      $('#onbGo').disabled = false;
-      if (r.error) { err.textContent = r.error; return; }
-      const inv = getInvite(); if (inv && inv !== u) { try { await S().setInviter(inv); } catch (x) {} }
-      location.hash = '#/'; route(); D.toast(closed() ? 'Sei dentro. Ecco la tua tessera.' : 'Fatto. Ecco la tua serata.');
-    };
   }
 
   /* ================= pre-apertura: sei dentro, ecco la tua tessera ================= */
@@ -289,8 +306,8 @@
     $('#wShare').onclick = () => shareSheet('La tua tessera', () => D.share.passCard(me, { no, members, at, url: demo ? '' : (location.host + location.pathname).replace(/\/(index\.html)?$/, '') }), 'dula-tessera-' + (no || 'fondatore'), invText);
     $('#wInv').onclick = async () => { try { if (navigator.share) { await navigator.share({ text: invText }); return; } } catch (e) { return; } copy(invText, 'Invito copiato'); };
     $('#wCopy').onclick = () => copy(inviteLink(me), 'Link copiato');
-    $('#wOut').onclick = async () => { await S().signOut(); location.hash = '#/'; route(); };
-    $('#wAva').onclick = openProfile;
+    $('#wOut').onclick = async () => { if (await leave()) { location.hash = '#/'; route(); } };
+    $('#wAva').onclick = () => openAvatar();
     const wd = $('#wDemo'); if (wd) wd.onclick = async () => { await S().adminOpen(true); D.toast('Versione di prova: Dulà aperto'); route(); };
   }
 
@@ -606,7 +623,8 @@
     const next = [...S().going].map(ev).filter(e => e && e.end > D.now()).sort((a, b2) => a.start - b2.start);
     const wy = wrappedYear(), y = wy || D.now().getFullYear();
     main.innerHTML = `<div class="page">
-      <div class="me-head"><span class="av">${D.avatar(me.avatar)}</span><div><h1 class="x" style="font-size:clamp(26px,6vw,34px)">${esc(me.display_name || me.username)}</h1><p class="mu" style="margin:4px 0 0">@${esc(me.username)}, ${esc(me.home_town || '')}</p>${me.card_no ? `<p class="xs fa" style="margin:2px 0 0">Tessera N.${esc(me.card_no)}</p>` : ''}<button type="button" class="btn gh sm" id="editMe" style="margin-top:10px">Modifica profilo</button></div></div>
+      <div class="me-head full"><button type="button" class="me-fig" id="editAva" style="--bgc:${D.BGC[D.avaNorm(me.avatar).bg]}" aria-label="Modifica avatar">${D.avatarFull(me.avatar)}</button><div><h1 class="x" style="font-size:clamp(26px,6vw,34px)">${esc(me.display_name || '@' + me.username)}</h1><p class="mu" style="margin:4px 0 0">${me.display_name ? '@' + esc(me.username) : ''}${me.display_name && me.home_town ? ', ' : ''}${esc(me.home_town || '')}</p>${me.card_no ? `<p class="xs fa" style="margin:2px 0 0">Tessera N.${esc(me.card_no)}</p>` : ''}<div class="row wrap" style="gap:8px;margin-top:12px"><button type="button" class="btn sm" id="editAva2">Modifica avatar</button><button type="button" class="btn gh sm" id="editMe">Profilo</button></div></div></div>
+      ${me.anon && S().mode !== 'demo' && !document.documentElement.classList.contains('in-app') && !document.documentElement.classList.contains('no-google') ? `<div class="box"><h3>Non perdere il tuo account</h3><p class="sm mu">Sei entrato solo con lo username, quindi l'account resta su questo telefono. Collega Google e lo ritrovi anche su un altro.</p><button type="button" class="btn sm" id="linkG" style="margin-top:10px">Collega Google</button></div>` : ''}
       <div class="stats"><div><b>${cs.length}</b><span class="mu sm">${pl(cs.length, 'serata', 'serate')}</span></div><div><b>${venues}</b><span class="mu sm">${pl(venues, 'locale', 'locali')}</span></div><div><b>${month}</b><span class="mu sm">a ${D.monthName(mk)}</span></div></div>
       <button type="button" class="wcard" data-href="#/wrapped"><b class="x" style="font-size:24px;display:block">Il tuo ${y} in Dulà</b><span style="display:block;margin-top:6px;max-width:24ch">${wy ? 'Il tuo Wrapped è pronto. Guardalo e mettilo in storia.' : 'Arriva il 1° dicembre: le tue serate dell\'anno, da condividere.'}</span><span class="yr" aria-hidden="true">${y}</span></button>
       <section class="sec"><h2 class="x" style="font-size:24px;margin-bottom:6px">Le tue prossime serate</h2>${next.length ? `<div class="list">${next.map(e => evRow(e, { day: true })).join('')}</div>` : '<p class="mu">Nessuna per ora. Premi Ci vado su una serata e la ritrovi qui.</p>'}</section>
@@ -620,7 +638,9 @@
       <section class="sec"><h2 class="x" style="font-size:24px;margin-bottom:12px">Altro</h2><div class="row wrap"><button type="button" class="btn gh sm" data-report="serata">Segnala una serata</button><a class="btn gh sm" href="#/privacy">Privacy</a>${S().admin || S().mode === 'demo' ? '<a class="btn gh sm" href="#/admin">Pagina admin</a>' : ''}<button type="button" class="btn gh sm" id="out">Esci</button></div><p style="margin-top:22px"><button type="button" class="lk" id="del">Elimina il mio account</button></p></section>
     </div>`;
     $('#editMe').onclick = openProfile;
-    $('#out').onclick = async () => { await S().signOut(); location.hash = '#/'; route(); };
+    $('#editAva').onclick = $('#editAva2').onclick = () => openAvatar();
+    const lg = $('#linkG'); if (lg) lg.onclick = async () => { lg.disabled = true; const r = await S().linkGoogle(); lg.disabled = false; if (r.error) D.toast(r.error); };
+    $('#out').onclick = async () => { if (await leave()) { location.hash = '#/'; route(); } };
     $('#del').onclick = async () => { if (!confirm('Eliminare il tuo account e tutti i tuoi dati? Non si può annullare.')) return; await S().deleteMe(); location.hash = '#/'; route(); D.toast('Account eliminato'); };
     $('#invite').onclick = async () => { const txt = `Guarda le serate di stasera su Dulà e aggiungimi: @${me.username} ${inviteLink(me)}`; try { if (navigator.share) { await navigator.share({ text: txt }); return; } } catch (e) { return; } copy(txt, 'Invito copiato'); };
     $('#addF').onsubmit = async e => { e.preventDefault(); const u = e.target.u.value.trim(); if (!u) return; const r = await S().addFriend(u); if (r !== 'ok') { $('#addErr').textContent = r; return; } $('#addErr').textContent = ''; e.target.u.value = ''; D.toast('Richiesta inviata'); drawFriends(); };
@@ -639,33 +659,84 @@
     box.innerHTML = fs.map(f => `<div class="friend"><span class="av">${D.avatar(f.avatar)}</span><span><b>${esc(f.name || f.username)}</b>${f.demo ? '<span class="demo-tag">di prova</span>' : ''}<br><span class="sm mu">@${esc(f.username)}</span></span>${f.status === 'accepted' ? '' : f.incoming ? `<span class="row"><button type="button" class="btn sm" data-fa="${f.id}">Accetta</button><button type="button" class="ic" data-fd="${f.id}" aria-label="Rifiuta">${I.x}</button></span>` : '<span class="sm fa">In attesa</span>'}</div>`).join('');
     box.onclick = async e => { const a = e.target.closest('[data-fa]'), d = e.target.closest('[data-fd]'); if (a || d) { await S().answerFriend((a || d).dataset.fa || (a || d).dataset.fd, !!a); drawFriends(); } };
   }
+  async function leave() {
+    const me = S().me;
+    if (me && me.anon && !confirm('Sei entrato solo con lo username: se esci non potrai più rientrare come @' + me.username + '. Uscire lo stesso?')) return false;
+    await S().signOut(); return true;
+  }
   function openProfile() {
-    const me = S().me, a = Object.assign({ sk: 0, h: 0, hc: 0, ac: 0, sh: 0, bg: 0 }, me.avatar || {}), lim = { sk: 5, h: 6, hc: 8, ac: 6, sh: 6, bg: 6 };
-    for (const k in lim) a[k] = (((a[k] | 0) % lim[k]) + lim[k]) % lim[k];
+    const me = S().me;
     let age = me.age_band; const likes = new Set(me.likes || []);
     const towns = Object.keys(S().towns).sort((x, y) => x.localeCompare(y, 'it'));
-    const opts = (key, list, colors) => `<div class="opt${colors ? '' : ' txt'}" data-k="${key}">${list.map((c, i) => `<button type="button" aria-pressed="${a[key] === i}" data-i="${i}" ${colors ? `style="background:${c}" aria-label="Colore ${i + 1}"` : ''}>${colors ? '' : c}</button>`).join('')}</div>`;
     openSheet(`<div class="sheet-pad"><h2 class="x" id="sheetTitle">Il tuo profilo</h2>
-      <div class="ava-ed" style="margin-top:16px"><div id="avPrev" style="width:120px;height:120px;border-radius:50%;overflow:hidden;margin:0 auto 18px">${D.avatar(a)}</div>
-        <span class="sm">Pelle</span>${opts('sk', D.SKIN, 1)}<span class="sm">Capelli</span>${opts('h', D.HAIR)}${opts('hc', D.HAIRC, 1)}<span class="sm">Accessorio</span>${opts('ac', D.ACC)}<span class="sm">Maglia</span>${opts('sh', D.SHIRT, 1)}<span class="sm">Sfondo</span>${opts('bg', D.BGC, 1)}</div>
-      <form id="pf"><label class="field"><span>Nome</span><input type="text" name="name" maxlength="30" value="${esc(me.display_name || '')}" required></label>
+      <div class="row" style="gap:14px;margin:16px 0 6px"><span class="av" style="width:64px;height:64px;border-radius:50%;overflow:hidden;flex:none">${D.avatar(me.avatar)}</span><button type="button" class="btn gh sm" id="pAva">Modifica avatar</button></div>
+      <form id="pf"><label class="field"><span>Nome <small class="fa">Facoltativo</small></span><input type="text" name="name" maxlength="30" value="${esc(me.display_name || '')}"></label>
         <label class="field"><span>Username</span><input type="text" name="user" maxlength="20" value="${esc(me.username || '')}" autocapitalize="off" spellcheck="false" required></label>
-        <div class="field"><span>Età</span><div class="pills" id="pAge">${['14-15', '16-17', '18+'].map(x => `<button type="button" aria-pressed="${age === x}" data-v="${x}">${x}</button>`).join('')}</div></div>
-        <label class="field"><span>Da dove parti</span><select name="town">${towns.map(t => `<option${t === me.home_town ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></label>
+        <div class="field"><span>Età</span><div class="pills" id="pAge">${['14-15', '16-17', '18+'].map(x => `<button type="button" aria-pressed="${age === x}" data-v="${x}">${x}</button>`).join('')}</div><small class="fa">Ti mostriamo solo le serate dove puoi entrare.</small></div>
+        <label class="field"><span>Da dove parti</span><select name="town">${towns.map(t => `<option${t === (me.home_town || 'Udine') ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></label>
         <label class="field"><span>Fin dove ti sposti? <b id="pRad">${me.radius_km || 40} km</b></span><input type="range" name="radius" min="10" max="120" step="5" value="${me.radius_km || 40}"></label>
         <div class="field"><span>Che serate ti piacciono</span><div class="pills" id="pLikes">${D.PICK.map(g => `<button type="button" aria-pressed="${likes.has(g)}" data-v="${g}">${D.GENRES[g]}</button>`).join('')}</div></div>
         <p class="err" role="alert"></p><button class="btn wide">Salva</button></form></div>`, root => {
-      $('.ava-ed', root).onclick = e => { const b = e.target.closest('.opt button'); if (!b) return; const k = b.parentElement.dataset.k; a[k] = +b.dataset.i; $$('button', b.parentElement).forEach(x => x.setAttribute('aria-pressed', x === b)); $('#avPrev').innerHTML = D.avatar(a); };
+      $('#pAva', root).onclick = () => openAvatar();
       $('#pAge').onclick = e => { const b = e.target.closest('button'); if (!b) return; age = b.dataset.v; $$('#pAge button').forEach(x => x.setAttribute('aria-pressed', x === b)); };
       $('#pLikes').onclick = e => { const b = e.target.closest('button'); if (!b) return; const v = b.dataset.v; likes.has(v) ? likes.delete(v) : likes.add(v); b.setAttribute('aria-pressed', likes.has(v)); };
       const f = $('#pf', root); f.radius.oninput = () => { $('#pRad').textContent = f.radius.value + ' km'; };
       f.onsubmit = async e => {
-        e.preventDefault(); const err = $('.err', root), u = f.user.value.trim().toLowerCase().replace(/^@/, '');
+        e.preventDefault(); const err = $('.err', root), u = cleanU(f.user.value);
         if (!/^[a-z0-9._]{3,20}$/.test(u)) { err.textContent = 'Username: da 3 a 20 tra lettere minuscole, numeri, punto e trattino basso.'; return; }
         if (u !== me.username && !(await S().usernameFree(u))) { err.textContent = 'Questo username è già preso.'; return; }
-        const r = await S().saveProfile({ display_name: f.name.value.trim() || me.display_name, username: u, age_band: age, home_town: f.town.value, radius_km: +f.radius.value, likes: [...likes], avatar: { ...a } });
+        const r = await S().saveProfile({ display_name: f.name.value.trim(), username: u, age_band: age || null, home_town: f.town.value, radius_km: +f.radius.value, likes: [...likes] });
         if (r.error) { err.textContent = r.error; return; }
         closeSheet(true); D.toast('Profilo salvato'); route();
+      };
+    });
+  }
+
+  /* ================= avatar: come un camerino, un pezzo alla volta ================= */
+  const AVA_TABS = [
+    ['Viso', [['sk', 'Pelle', 'SKIN'], ['ey', 'Occhi', 'face'], ['br', 'Sopracciglia', 'face'], ['mo', 'Bocca', 'face'], ['fh', 'Barba', 'face']]],
+    ['Capelli', [['h', 'Taglio', 'head'], ['hc', 'Colore', 'HAIRC']]],
+    ['Sopra', [['tp', 'Cosa metti', 'top'], ['sh', 'Colore', 'CLOTH']]],
+    ['Sotto', [['bt', 'Cosa metti', 'legs'], ['bc', 'Colore', 'CLOTH']]],
+    ['Scarpe', [['so', 'Modello', 'feet'], ['soc', 'Colore', 'CLOTH']]],
+    ['Accessori', [['ht', 'In testa', 'head'], ['gl', 'Occhiali', 'face'], ['jw', 'Dettagli', 'neck'], ['xc', 'Colore di cappelli e occhiali', 'CLOTH']]],
+    ['Sfondo', [['bg', 'Colore', 'BGC']]],
+  ];
+  const CROP = { head: '18 4 84 84', face: '36 34 48 48', top: '16 66 88 88', legs: '16 134 88 88', feet: '30 188 60 32', neck: '28 32 64 64' };
+  function openAvatar(first) {
+    let a = D.avaNorm(S().me.avatar), tab = 0;
+    const panel = () => AVA_TABS[tab][1].map(([k, label, kind]) => {
+      const sw = !CROP[kind], n = D.avaCount(k), ord = k === 'sk' ? D.SKIN_ORD : [...Array(n).keys()];
+      const items = ord.map(i => sw
+        ? `<button type="button" class="sw" data-k="${k}" data-i="${i}" aria-pressed="${a[k] === i}" style="background:${D[kind][i]}" aria-label="${label} ${i + 1}"></button>`
+        : `<button type="button" data-k="${k}" data-i="${i}" aria-pressed="${a[k] === i}" aria-label="${esc(D.AVA[k][i])}">${D.avatarSvg(Object.assign({}, a, { [k]: i }, k === 'so' ? { bt: 3 } : {}), CROP[kind])}<span>${esc(D.AVA[k][i])}</span></button>`).join('');
+      return `<div class="ava-grp"><span class="sm">${label}</span><div class="${sw ? 'sws' : 'ths'}">${items}</div></div>`;
+    }).join('');
+    openSheet(`<div class="sheet-pad ava-ed"><h2 class="x" id="sheetTitle">${first ? 'Fatti l\'avatar' : 'Il tuo avatar'}</h2>${first ? '<p class="mu" style="margin:6px 0 0">Lo vedono gli amici e la classifica. Puoi cambiarlo quando vuoi.</p>' : ''}
+      <div class="ava-top"><div class="ava-stage" id="avStage"><div id="avFig"></div><button type="button" class="btn sm" id="avRnd">A caso</button></div>
+      <div class="ava-tabs" role="tablist" aria-label="Parti dell'avatar">${AVA_TABS.map((t, i) => `<button type="button" role="tab" data-tab="${i}" aria-selected="${i === tab}">${t[0]}</button>`).join('')}</div></div>
+      <div id="avPanel" role="tabpanel"></div>
+      <div class="ava-save"><button type="button" class="btn wide" id="avSave">Salva avatar</button>${first ? '<button type="button" class="lk" data-close>Lo faccio dopo</button>' : ''}</div></div>`, root => {
+      const ed = $('.ava-ed', root);
+      const paint = (fig = true) => {
+        if (fig) { $('#avStage', ed).style.setProperty('--bgc', D.BGC[a.bg]); $('#avFig', ed).innerHTML = D.avatarFull(a); }
+        $('#avPanel', ed).innerHTML = panel();
+      };
+      paint();
+      ed.onclick = e => {
+        const t = e.target.closest('[data-tab]');
+        if (t) { tab = +t.dataset.tab; $$('[data-tab]', ed).forEach(x => x.setAttribute('aria-selected', x === t)); paint(false); return; }
+        const b = e.target.closest('[data-k]'); if (!b) return;
+        const k = b.dataset.k, i = +b.dataset.i, kb = e.detail === 0;
+        a[k] = i; paint();
+        if (kb) { const nb = $(`[data-k="${k}"][data-i="${i}"]`, ed); if (nb) nb.focus({ preventScroll: true }); }
+      };
+      $('#avRnd', ed).onclick = e => { e.stopPropagation(); a = D.randomAvatar(Math.random() + ':' + Date.now()); paint(); };
+      $('#avSave', ed).onclick = async e => {
+        e.stopPropagation(); const b = e.currentTarget; b.disabled = true;
+        const r = await S().saveProfile({ avatar: Object.assign({}, a) }); b.disabled = false;
+        if (r.error) return D.toast(r.error);
+        closeSheet(true); D.toast('Avatar salvato'); route();
       };
     });
   }
@@ -772,7 +843,7 @@
     if (!m.length) return `<section class="sec">${head(0)}<p class="mu">Ancora nessuno.</p></section>`;
     const when = d => d ? new Date(d).toLocaleString('it-IT', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
     return `<section class="sec">${head(m.length)}<p class="sm mu" style="margin-bottom:10px">I più recenti in alto. Le email le vedi solo tu.</p>
-      <div class="mem" id="memBox"><table class="tbl"><tr><th>Tessera</th><th>Username</th><th>Nome</th><th>Email</th><th>Con</th><th>Da dove</th><th>Quando</th></tr>${m.map(u => `<tr><td>${u.card_no ? 'N.' + esc(u.card_no) : ''}</td><td>${u.username ? '@' + esc(u.username) : '<span class="fa">non ancora scelto</span>'}</td><td>${esc(u.display_name || '')}</td><td>${esc(u.email || '')}</td><td>${u.provider === 'google' ? 'Google' : 'Email'}</td><td>${esc(u.home_town || '')}</td><td>${esc(when(u.created_at))}${u.inviter ? `<br><span class="fa xs">da @${esc(u.inviter)}</span>` : ''}</td></tr>`).join('')}</table></div></section>`;
+      <div class="mem" id="memBox"><table class="tbl"><tr><th>Tessera</th><th>Username</th><th>Nome</th><th>Email</th><th>Con</th><th>Da dove</th><th>Quando</th></tr>${m.map(u => `<tr><td>${u.card_no ? 'N.' + esc(u.card_no) : ''}</td><td>${u.username ? '@' + esc(u.username) : '<span class="fa">non ancora scelto</span>'}</td><td>${esc(u.display_name || '')}</td><td>${esc(u.email || '')}</td><td>${u.provider === 'google' ? 'Google' : u.provider === 'username' ? 'Username' : 'Email'}</td><td>${esc(u.home_town || '')}</td><td>${esc(when(u.created_at))}${u.inviter ? `<br><span class="fa xs">da @${esc(u.inviter)}</span>` : ''}</td></tr>`).join('')}</table></div></section>`;
   }
   function gateBox(s, kp) {
     const g = s.gate; if (!g) return '';
@@ -806,7 +877,7 @@
       <h2 class="x" style="font-size:20px;margin:22px 0 8px">La posizione</h2>
       <p class="mu">La chiediamo solo quando premi Fai check-in, per controllare che sei vicino al locale. Non la salviamo.</p>
       <h2 class="x" style="font-size:20px;margin:22px 0 8px">Chi vede cosa</h2>
-      <p class="mu">Le serate dove vai le vedono solo i tuoi amici su Dulà. Nelle classifiche compaiono nome, username e avatar. Se scegli un PR, quel PR vede il tuo nome nella sua lista. Chi gestisce Dulà vede email e username degli iscritti, solo per l'assistenza.</p>
+      <p class="mu">Le serate dove vai le vedono solo i tuoi amici su Dulà. Nelle classifiche compaiono nome, username e avatar. Se scegli un PR, quel PR vede il tuo nome nella sua lista. Chi gestisce Dulà vede email e username degli iscritti, solo per l'assistenza. Se entri solo con lo username non ci dai nessuna email: l'account resta sul telefono da cui sei entrato.</p>
       <h2 class="x" style="font-size:20px;margin:22px 0 8px">Niente pubblicità e niente tracciamento</h2>
       <p class="mu">Non vendiamo i tuoi dati e non usiamo cookie pubblicitari. Il sito salva sul tuo dispositivo solo quello che serve a funzionare. Il carattere arriva da Google Fonts e una libreria da jsDelivr.</p>
       <h2 class="x" style="font-size:20px;margin:22px 0 8px">Cancellare tutto</h2>
