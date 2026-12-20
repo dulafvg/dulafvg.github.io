@@ -1,0 +1,9 @@
+# Altri siti da cui Dulà prende le serate, uno per riga.
+# Funziona con le pagine che pubblicano gli eventi in formato schema.org (JSON-LD):
+# molti siti di locali, teatri, comuni e biglietterie lo fanno già.
+# Il programma rispetta il robots.txt di ogni sito e tiene solo le serate con CAP 33xxx o 34xxx.
+# Per aggiungere un sito: scrivi l'indirizzo della pagina con l'elenco delle serate, salva, fatto.
+# Le righe che iniziano con # vengono ignorate.
+#
+# Esempio:
+# https://www.sito-del-locale.it/eventi
