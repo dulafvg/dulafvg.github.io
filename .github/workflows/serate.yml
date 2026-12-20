@@ -1,0 +1,49 @@
+# Dulà: cerca le serate nuove due volte al giorno, gratis, senza nessuno al computer.
+# Ore 6 e 16 in Italia (GitHub usa l'ora UTC). Puoi lanciarlo a mano da Actions > Cerca serate > Run workflow.
+name: Cerca serate
+
+on:
+  schedule:
+    - cron: "0 5 * * *"
+    - cron: "0 15 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: serate
+  cancel-in-progress: false
+
+jobs:
+  cerca:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Cerca le serate e aggiorna il database
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+        run: python scraper/trova_serate.py
+
+      # GitHub spegne i lavori programmati dopo 60 giorni senza attività: un piccolo salvataggio a ogni giro lo evita.
+      - name: Salva lo stato
+        run: |
+          git config user.name "dula-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/stato.json
+          git diff --cached --quiet || git commit -m "Serate aggiornate"
+          git push
+
+      - name: Tieni acceso il lavoro automatico
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/serate.yml/enable" || true
