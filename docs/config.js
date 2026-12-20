@@ -1,7 +1,8 @@
 /* Dulà: collegamento al database.
-   Copia qui "Project URL" e "anon public key" da Supabase (Project Settings, API).
-   Finché sono vuoti il sito gira in versione di prova, con i dati salvati solo sul dispositivo. */
+   Project URL e Publishable key da Supabase (Project Settings, API Keys).
+   La publishable key è fatta per stare nel sito: i dati sono protetti dalle regole RLS del database.
+   Se svuoti i due campi il sito torna in versione di prova, con i dati salvati solo sul dispositivo. */
 window.DULA_CONFIG = {
-  supabaseUrl: '',
-  supabaseKey: ''
+  supabaseUrl: 'https://hmwakyfijteypoclukwf.supabase.co',
+  supabaseKey: 'sb_publishable_f1--9kk1TKeEjF7oYn9pNw_HiUHuau6'
 };
