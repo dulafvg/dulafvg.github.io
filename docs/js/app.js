@@ -744,24 +744,35 @@
       return;
     }
     const draw = async () => {
-      let s; try { s = await S().adminStats(); } catch (e) { main.innerHTML = `<div class="page"><h1 class="x">Admin</h1><p class="err">Non riesco a leggere i dati: ${esc(e.message || e)}</p></div>`; return; }
+      let s, mem = null; try { [s, mem] = await Promise.all([S().adminStats(), S().adminMembers().catch(() => null)]); } catch (e) { main.innerHTML = `<div class="page"><h1 class="x">Admin</h1><p class="err">Non riesco a leggere i dati: ${esc(e.message || e)}</p></div>`; return; }
       if (location.hash !== '#/admin') return;
+      const keepScroll = $('#memBox') ? $('#memBox').scrollTop : 0;
       const days = s.days || [], mxU = Math.max(1, ...days.map(d => d.users)), mxV = Math.max(1, ...days.map(d => d.visits));
       const kp = (n, l, live) => `<div class="kpi${live ? ' live' : ''}"><b>${n ?? 0}</b><span class="sm mu">${l}</span></div>`;
       main.innerHTML = `<div class="page" style="max-width:900px"><h1 class="x" style="font-size:34px">Admin</h1>
         <p class="mu" style="margin:6px 0 18px">${s.demo ? 'Versione di prova: qui vedi solo questo dispositivo. Con il database collegato vedi tutti.' : 'Si aggiorna da solo ogni 30 secondi.'}</p>
         ${gateBox(s, kp)}
         <div class="kpis">${kp(s.online, 'online adesso', 1)}${kp(s.online_users, 'di cui con account', 1)}${kp(s.visitors_today, 'visitatori oggi')}${kp(s.users, 'iscritti in totale')}${kp(s.users_today, 'nuovi iscritti oggi')}${kp(s.users_7d, 'nuovi in 7 giorni')}${kp(s.active_today, 'attivi oggi')}${kp(s.prs, 'PR')}${kp(s.checkins_month, 'check-in del mese')}${kp(s.events_upcoming, 'serate in arrivo')}</div>
+        ${membersBox(mem)}
         ${days.length ? `<section class="sec"><h2 class="x" style="font-size:22px">Ultimi 30 giorni</h2><p class="sm mu">In lime i nuovi iscritti, in viola i visitatori.</p><div class="chart" aria-hidden="true">${days.map(d => `<i class="v" style="height:${d.visits / mxV * 100}%" title="${d.d}: ${d.visits} visitatori"></i><i style="height:${d.users / mxU * 100}%" title="${d.d}: ${d.users} iscritti"></i>`).join('')}</div></section>` : ''}
         <section class="sec"><h2 class="x" style="font-size:22px;margin-bottom:8px">Serate più scelte</h2>${(s.top_events || []).length ? `<table class="tbl"><tr><th>Serata</th><th>Locale</th><th>Quando</th><th>Ci vanno</th></tr>${s.top_events.map(t => `<tr><td>${esc(t.title)}</td><td>${esc(t.venue)}</td><td>${esc(D.fmtShort(t.night))}</td><td>${t.n}</td></tr>`).join('')}</table>` : '<p class="mu">Ancora nessuno.</p>'}</section>
         <section class="sec"><h2 class="x" style="font-size:22px;margin-bottom:8px">Ricerca automatica delle serate</h2>${(s.runs || []).length ? `<table class="tbl"><tr><th>Quando</th><th>Trovate</th><th>Nuove</th><th>Aggiornate</th><th>Errori</th></tr>${s.runs.map(r => `<tr><td>${esc(new Date(r.started_at).toLocaleString('it-IT'))}</td><td>${r.found}</td><td>${r.added}</td><td>${r.updated}</td><td>${esc(r.errors ? r.errors.slice(0, 80) : '')}</td></tr>`).join('')}</table>` : '<p class="mu">Non è ancora partita. Parte da sola due volte al giorno da GitHub.</p>'}</section>
         <section class="sec"><h2 class="x" style="font-size:22px;margin-bottom:8px">Segnalazioni</h2><div id="repBox">${(s.reports || []).length ? s.reports.map(r => `<div class="box"><p class="sm"><b>${r.kind === 'errore' ? 'Errore' : 'Serata nuova'}</b>${r.event_id && ev(r.event_id) ? ', ' + esc(ev(r.event_id).title) : ''}</p><p>${esc(r.body)}</p>${r.url ? `<p class="sm"><a href="${esc(/^https?:/.test(r.url) ? r.url : 'https://' + r.url)}" target="_blank" rel="noopener nofollow">${esc(r.url)}</a></p>` : ''}<div class="row"><button type="button" class="btn sm" data-rs="fatta" data-id="${r.id}">Fatto</button><button type="button" class="btn sm gh" data-rs="scartata" data-id="${r.id}">Scarta</button></div></div>`).join('') : '<p class="mu">Nessuna segnalazione da guardare.</p>'}</div></section></div>`;
+      if ($('#memBox')) $('#memBox').scrollTop = keepScroll;
       $('#repBox').onclick = async e => { const b = e.target.closest('[data-rs]'); if (!b) return; await S().adminResolve(b.dataset.id, b.dataset.rs); draw(); };
       gateWire(draw);
     };
     main.innerHTML = `<div class="page">${SPIN}</div>`;
     await draw();
     timers.push(setInterval(() => { const a = document.activeElement; if (!document.hidden && location.hash === '#/admin' && !(a && a.closest && a.closest('.gate'))) draw(); }, 30000));
+  }
+  function membersBox(m) {
+    const head = n => `<h2 class="x" style="font-size:22px;margin-bottom:4px">Chi si è iscritto${n ? ` <span class="mu" style="font-size:16px">(${n})</span>` : ''}</h2>`;
+    if (!m) return `<section class="sec">${head(0)}<p class="mu sm">Elenco non ancora attivo nel database.</p></section>`;
+    if (!m.length) return `<section class="sec">${head(0)}<p class="mu">Ancora nessuno.</p></section>`;
+    const when = d => d ? new Date(d).toLocaleString('it-IT', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
+    return `<section class="sec">${head(m.length)}<p class="sm mu" style="margin-bottom:10px">I più recenti in alto. Le email le vedi solo tu.</p>
+      <div class="mem" id="memBox"><table class="tbl"><tr><th>Tessera</th><th>Username</th><th>Nome</th><th>Email</th><th>Con</th><th>Da dove</th><th>Quando</th></tr>${m.map(u => `<tr><td>${u.card_no ? 'N.' + esc(u.card_no) : ''}</td><td>${u.username ? '@' + esc(u.username) : '<span class="fa">non ancora scelto</span>'}</td><td>${esc(u.display_name || '')}</td><td>${esc(u.email || '')}</td><td>${u.provider === 'google' ? 'Google' : 'Email'}</td><td>${esc(u.home_town || '')}</td><td>${esc(when(u.created_at))}${u.inviter ? `<br><span class="fa xs">da @${esc(u.inviter)}</span>` : ''}</td></tr>`).join('')}</table></div></section>`;
   }
   function gateBox(s, kp) {
     const g = s.gate; if (!g) return '';
@@ -795,7 +806,7 @@
       <h2 class="x" style="font-size:20px;margin:22px 0 8px">La posizione</h2>
       <p class="mu">La chiediamo solo quando premi Fai check-in, per controllare che sei vicino al locale. Non la salviamo.</p>
       <h2 class="x" style="font-size:20px;margin:22px 0 8px">Chi vede cosa</h2>
-      <p class="mu">Le serate dove vai le vedono solo i tuoi amici su Dulà. Nelle classifiche compaiono nome, username e avatar. Se scegli un PR, quel PR vede il tuo nome nella sua lista.</p>
+      <p class="mu">Le serate dove vai le vedono solo i tuoi amici su Dulà. Nelle classifiche compaiono nome, username e avatar. Se scegli un PR, quel PR vede il tuo nome nella sua lista. Chi gestisce Dulà vede email e username degli iscritti, solo per l'assistenza.</p>
       <h2 class="x" style="font-size:20px;margin:22px 0 8px">Niente pubblicità e niente tracciamento</h2>
       <p class="mu">Non vendiamo i tuoi dati e non usiamo cookie pubblicitari. Il sito salva sul tuo dispositivo solo quello che serve a funzionare. Il carattere arriva da Google Fonts e una libreria da jsDelivr.</p>
       <h2 class="x" style="font-size:20px;margin:22px 0 8px">Cancellare tutto</h2>

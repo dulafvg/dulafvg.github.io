@@ -56,6 +56,7 @@
     _award() { const g = this.st.gate; if (!this.isOpen() || g.opened) return; g.opened = new Date().toISOString(); if (this.me && this.me.card_no && !this.st.won.some(b => b.code === 'fondatore')) this.st.won.push({ code: 'fondatore', month: '2000-01-01' }); this.save(); },
     async myPass() { const me = this.me || {}; return { card_no: me.card_no || null, members: this._gate().members, invited: 0, invite_rank: null, inviter: this.st.inviter || null, demo: 1 }; },
     async setInviter(u) { u = String(u || '').toLowerCase().replace(/^@/, ''); if (this.st.inviter || !u || (this.me && u === this.me.username)) return 'non valido'; this.st.inviter = u; this.save(); return 'ok'; },
+    async adminMembers() { const me = this.me; return me && me.username ? [{ username: me.username, display_name: me.display_name, email: me.email || '', provider: 'email', card_no: me.card_no, home_town: me.home_town, created_at: new Date().toISOString() }] : []; },
     async adminOpen(open, opensAt) {
       const g = this.st.gate; g.open = !!open; if (!open) g.opens_at = opensAt || null;
       this.gate = this._gate(); this._award();
@@ -248,6 +249,7 @@
     async adminExists() { const { data } = await this.sb.rpc('admin_exists'); return !!data; },
     async claimAdmin() { const { data } = await this.sb.rpc('claim_admin'); if (data) this.admin = true; return !!data; },
     async adminStats() { const { data, error } = await this.sb.rpc('admin_stats'); if (error) throw error; return data; },
+    async adminMembers() { const { data, error } = await this.sb.rpc('admin_members'); if (error) throw error; return data || []; },
     async adminResolve(id, status) { await this.sb.from('reports').update({ status }).eq('id', id); },
     async deleteMe() { await this.sb.rpc('delete_me'); await this.sb.auth.signOut(); this.me = null; },
     ping() { this.sb && this.sb.rpc('ping', { p_visitor: D.visitor() }).then(() => {}, () => {}); },
