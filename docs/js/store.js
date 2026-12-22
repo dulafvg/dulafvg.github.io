@@ -3,7 +3,7 @@
   const D = window.D, DATA = window.DULA_DATA, CFG = window.DULA_CONFIG || {};
   const base = {
     venues: {}, events: [], towns: DATA.towns, geo: DATA.geo, me: null, admin: false,
-    going: new Set(), goingPr: {}, checkins: [], dismissed: {}, friendsOn: {},
+    going: new Set(), goingPr: {}, checkins: [], dismissed: {}, friendsOn: {}, counts: {},
     gate: { open: true, opens_at: null, members: 0 },
     // Pre-accesso: aperto se l'admin ha aperto o se è passata l'ora di apertura programmata.
     isOpen() { const g = this.gate || {}; return g.open !== false || !!(g.opens_at && new Date(g.opens_at) <= D.now()); },
@@ -19,7 +19,9 @@
     geolocate() { return new Promise((res, rej) => { if (!navigator.geolocation) return rej(new Error('no')); navigator.geolocation.getCurrentPosition(p => res([p.coords.latitude, p.coords.longitude]), rej, { enableHighAccuracy: true, timeout: 12000, maximumAge: 30000 }); }); },
   };
   try { base.dismissed = JSON.parse(localStorage.getItem('dula-nope') || '{}'); } catch (e) {}
-  const loadLocal = s => { s.venues = Object.fromEntries(Object.entries(DATA.venues).map(([id, a]) => [id, D.venueFromArr(id, a)])); s.events = DATA.events.map(D.eventFromArr).filter(e => s.venues[e.v]).sort((a, b) => a.start - b.start); };
+  // serate.js lo riscrive il robot due volte al giorno: le serate si vedono subito, prima ancora di sentire il database.
+  const SNAP = window.DULA_SERATE || { venues: {}, events: [] };
+  const loadLocal = s => { s.venues = Object.fromEntries(Object.entries(SNAP.venues).map(([id, a]) => [id, D.venueFromArr(id, a)])); s.events = SNAP.events.map(D.eventFromArr).filter(e => s.venues[e.v]).sort((a, b) => a.start - b.start); };
 
   /* ================= versione di prova ================= */
   const NAMES = ['Giulia', 'Matteo', 'Sara', 'Luca', 'Chiara', 'Nicolò', 'Elena', 'Tommaso', 'Martina', 'Davide', 'Irene', 'Filippo', 'Anna', 'Riccardo', 'Alice', 'Gabriele', 'Sofia', 'Marco', 'Giorgia', 'Andrea', 'Beatrice', 'Simone', 'Noemi', 'Pietro', 'Asia', 'Leonardo', 'Camilla', 'Edoardo'];
@@ -30,11 +32,12 @@
   const Demo = Object.assign(Object.create(base), {
     mode: 'demo', st: null,
     save() { try { localStorage.setItem(KEY, JSON.stringify(this.st)); } catch (e) {} },
+    async up() { return true; }, waiting() { return false; }, async loadCounts() { return {}; }, track() {}, async adminPassi() { return {}; },
     async init() {
       loadLocal(this);
       try { this.st = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) {}
       this.st = Object.assign({ user: null, going: {}, checkins: [], shares: 0, offers: {}, clicks: {}, friendsAdded: [], admin: false, won: [] }, this.st || {});
-      this.st.gate = Object.assign({ open: false, opens_at: null, opened: null }, this.st.gate || {});
+      this.st.gate = Object.assign({ open: true, opens_at: null, opened: null }, this.st.gate || {});
       this.me = this.st.user; this.admin = !!this.st.admin;
       if (this.me && this.me.username && !this.me.card_no) { this.me.card_no = DEMO_MEMBERS + 1; this.save(); }
       this.gate = this._gate(); this._award();
@@ -46,7 +49,7 @@
     async signInGoogle() { return this._login('prova.google@dula', ''); },
     async signInEmail(email, pw) { if (!/.+@.+\..+/.test(email) || (pw || '').length < 6) return { error: 'Controlla email e password (almeno 6 caratteri).' }; return this._login(email, ''); },
     async signUpEmail(email, pw) { return this.signInEmail(email, pw); },
-    async joinWithUsername(u, avatar) { this.st.user = this.me = { id: 'me', email: '', anon: true, display_name: '', username: null, age_band: null, home_town: 'Udine', radius_km: 40, likes: [], taste: {}, avatar, pr_handle: null, created_at: new Date().toISOString() }; return this.saveProfile({ username: u }); },
+    async joinWithUsername(u, avatar, extra) { this.st.user = this.me = { id: 'me', email: '', anon: true, display_name: '', username: null, age_band: null, home_town: (extra && extra.home_town) || 'Udine', radius_km: 40, likes: [], taste: {}, avatar, pr_handle: null, created_at: new Date().toISOString() }; return this.saveProfile({ username: u }); },
     async linkGoogle() { if (this.me) { this.me.anon = false; this.save(); } return { ok: true }; },
     async resetPw() { return { ok: true, msg: 'Nella versione di prova non parte nessuna email.' }; },
     async signOut() { if (this.me && this.me.email && this.me.username) (this.st.known = this.st.known || {})[this.me.email] = this.me; this.st.user = this.me = null; this.save(); },
@@ -64,7 +67,7 @@
       this.gate = this._gate(); this._award();
       this.save(); return this.gate;
     },
-    async setGoing(eid, on, pr) { if (on) { this.st.going[eid] = { at: Date.now(), pr: pr || (this.st.going[eid] || {}).pr || null }; this.going.add(eid); } else { delete this.st.going[eid]; this.going.delete(eid); } this.goingPr[eid] = on ? this.st.going[eid].pr : null; this.save(); },
+    async setGoing(eid, on, pr) { if (on) { this.st.going[eid] = { at: Date.now(), pr: pr || (this.st.going[eid] || {}).pr || null }; this.going.add(eid); } else { delete this.st.going[eid]; this.going.delete(eid); } this.goingPr[eid] = on ? this.st.going[eid].pr : null; this.save(); return { ok: true }; },
     async checkIn(eid) {
       const e = this.events.find(x => x.id === eid); if (!e) return 'Serata non trovata.';
       if (this.checkins.some(c => c.eid === eid)) return 'ok';
@@ -151,45 +154,68 @@
 
   /* ================= database vero (Supabase) ================= */
   const Cloud = Object.assign(Object.create(base), {
-    mode: 'cloud', sb: null, uid: null,
-    async init() {
-      loadLocal(this);
-      const mod = await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm');
-      this.sb = mod.createClient(CFG.supabaseUrl, CFG.supabaseKey, { auth: { persistSession: true, detectSessionInUrl: true, flowType: 'pkce' } });
+    mode: 'cloud', sb: null, uid: null, _p: null,
+    // Si parte subito con le serate salvate nel sito, poi il database arriva da dietro.
+    async init() { loadLocal(this); this._restore(); return this; },
+    _token() { try { return !!localStorage.getItem('sb-' + CFG.supabaseUrl.split('//')[1].split('.')[0] + '-auth-token'); } catch (e) { return false; } },
+    // Vero se c'è una persona da riconoscere e non ne abbiamo una copia: in quel caso si aspetta il database.
+    waiting() { return !this.me && (this._token() || /[?&](code|error)=/.test(location.search)); },
+    _restore() {
+      try {
+        const c = JSON.parse(localStorage.getItem('dula-cache') || 'null'); if (!c) return;
+        if (c.gate) this.gate = c.gate;
+        if (c.me && c.me.id && this._token()) { this.me = c.me; this.uid = c.me.id; this.going = new Set(c.going || []); this.checkins = c.checkins || []; this.admin = !!c.admin; }
+      } catch (e) {}
+    },
+    _keep() { try { localStorage.setItem('dula-cache', JSON.stringify({ gate: this.gate, me: this.me, going: [...this.going], checkins: this.checkins, admin: this.admin })); } catch (e) {} },
+    // Una connessione sola per tutti. Se non riesce, la prossima azione ci riprova.
+    up() { return (this._p = this._p || this._connect().then(() => true, err => { console.warn('Dulà: database non raggiungibile', err); this._p = null; return false; })); },
+    async _connect() {
+      if (!this.sb) {
+        const mod = await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm');
+        this.sb = mod.createClient(CFG.supabaseUrl, CFG.supabaseKey, { auth: { persistSession: true, detectSessionInUrl: true, flowType: 'pkce' } });
+        this.sb.auth.onAuthStateChange((ev, s) => {
+          if (ev === 'PASSWORD_RECOVERY') { setTimeout(() => window.dispatchEvent(new Event('dula:recovery')), 300); return; }
+          // Fuori da questa funzione: chiamare il database qui dentro bloccherebbe la libreria.
+          if (ev === 'SIGNED_IN' && s && this._up && !this._joining && (!this.me || this.uid !== s.user.id)) setTimeout(() => this._session(s).then(() => window.dispatchEvent(new Event('dula:auth')), () => {}), 0);
+          if (ev === 'SIGNED_OUT' && this.uid) { this.me = null; this.uid = null; this._keep(); window.dispatchEvent(new Event('dula:auth')); }
+        });
+      }
       const from = D.dk(D.addD(D.now(), -3)), to = D.dk(D.addD(D.now(), 200));
-      const [vs, es] = await Promise.all([
+      const [vs, es, st, se] = await Promise.all([
         this.sb.from('venues').select('id,name,town,prov,lat,lon,kind,to_verify,address'),
         this.sb.from('events').select('id,venue_id,title,night,starts_at,ends_at,time_confirmed,genres,kind,min_age,price,note,cancelled').gte('night', from).lte('night', to).order('starts_at').limit(5000),
+        this.sb.rpc('app_state'),
+        this.sb.auth.getSession(),
       ]);
-      if (!vs.error && vs.data.length) this.venues = Object.fromEntries(vs.data.map(r => [r.id, D.venueFromRow(r)]));
-      if (!es.error && es.data.length) this.events = es.data.map(D.eventFromRow).filter(e => this.venues[e.v]);
-      await this.appState();
-      const { data } = await this.sb.auth.getSession();
-      await this._session(data.session);
-      this.sb.auth.onAuthStateChange((ev, s) => {
-        if (ev === 'PASSWORD_RECOVERY') { setTimeout(() => window.dispatchEvent(new Event('dula:recovery')), 300); return; }
-        if (ev === 'SIGNED_IN' && s && !this._joining && (!this.me || this.uid !== s.user.id)) this._session(s).then(() => window.dispatchEvent(new Event('dula:auth')));
-        if (ev === 'SIGNED_OUT' && this.uid) { this.me = null; this.uid = null; window.dispatchEvent(new Event('dula:auth')); }
-      });
-      return this;
+      if (!st.error && st.data) this.gate = st.data;
+      if (!vs.error && vs.data.length && !es.error && es.data.length) {
+        this.venues = Object.fromEntries(vs.data.map(r => [r.id, D.venueFromRow(r)]));
+        this.events = es.data.map(D.eventFromRow).filter(e => this.venues[e.v]);
+      }
+      await this._session(se.data.session);
+      if (vs.error && es.error && st.error) throw new Error(es.error.message);
+      this._up = true;
     },
     async _session(s) {
-      this.uid = s ? s.user.id : null; this.me = null; this.going = new Set(); this.checkins = []; this.admin = false;
-      if (!s) return;
-      let { data: p } = await this.sb.from('profiles').select('*').eq('id', this.uid).maybeSingle();
-      if (!p) { await new Promise(r => setTimeout(r, 800)); ({ data: p } = await this.sb.from('profiles').select('*').eq('id', this.uid).maybeSingle()); }
-      this.me = Object.assign(p || { id: this.uid }, { email: s.user.email, anon: !!s.user.is_anonymous });
+      if (!s) { this.uid = null; this.me = null; this.going = new Set(); this.checkins = []; this.admin = false; this._keep(); return; }
+      const uid = s.user.id, prof = () => this.sb.from('profiles').select('*').eq('id', uid).maybeSingle();
+      let { data: p, error } = await prof();
+      if (!p) { await new Promise(r => setTimeout(r, 800)); ({ data: p, error } = await prof()); }
+      if (error) { if (this.me && this.uid === uid) return; throw error; } // rete ballerina: resta la copia che c'era
       const [g, c, r] = await Promise.all([
-        this.sb.from('going').select('event_id,via_pr').eq('user_id', this.uid),
-        this.sb.from('checkins').select('event_id,created_at,events(night,venue_id)').eq('user_id', this.uid),
-        this.sb.from('user_roles').select('role').eq('user_id', this.uid),
+        this.sb.from('going').select('event_id,via_pr').eq('user_id', uid),
+        this.sb.from('checkins').select('event_id,created_at,events(night,venue_id)').eq('user_id', uid),
+        this.sb.from('user_roles').select('role').eq('user_id', uid),
       ]);
+      this.uid = uid; this.me = Object.assign(p || { id: uid }, { email: s.user.email, anon: !!s.user.is_anonymous });
       this.going = new Set((g.data || []).map(x => x.event_id));
       this.checkins = (c.data || []).map(x => ({ eid: x.event_id, at: +new Date(x.created_at), night: x.events && x.events.night, v: x.events && x.events.venue_id }));
       this.goingPr = {};
       this.admin = !!(r.data || []).length;
+      this._keep();
     },
-    redirect() { return location.origin + location.pathname; },
+    redirect() { return D.ROOT; },
     async signInGoogle() { const { error } = await this.sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: this.redirect() } }); return error ? { error: 'Accesso con Google non riuscito. Riprova.' } : { ok: true }; },
     async signInEmail(email, pw) { const { data, error } = await this.sb.auth.signInWithPassword({ email, password: pw }); if (error) return { error: /confirm/i.test(error.message) ? "Conferma prima l'email: ti abbiamo scritto." : 'Email o password sbagliate.' }; await this._session(data.session); return { ok: true }; },
     async signUpEmail(email, pw) {
@@ -199,21 +225,21 @@
       await this._session(data.session); return { ok: true };
     },
     // Si entra con il solo username: account anonimo di Supabase, che resta su questo telefono finché non colleghi Google.
-    async joinWithUsername(u, avatar) {
+    async joinWithUsername(u, avatar, extra) {
       this._joining = true;
       try {
         const { data, error } = await this.sb.auth.signInAnonymously();
         if (error) return { error: /disabled|not enabled|anonymous/i.test(error.message) ? 'Ingresso con username non disponibile adesso. Riprova tra poco.' : /rate|many|limit/i.test(error.message) ? 'Troppi ingressi da questa rete. Riprova tra un po\'.' : 'Ingresso non riuscito. Riprova.' };
         await this._session(data.session);
-        return await this.saveProfile({ username: u, avatar });
+        return await this.saveProfile(Object.assign({ username: u, avatar }, extra || {}));
       } finally { this._joining = false; }
     },
     async linkGoogle() { const { error } = await this.sb.auth.linkIdentity({ provider: 'google', options: { redirectTo: this.redirect() } }); return error ? { error: /already|exists|linked/i.test(error.message) ? 'Questo Google è già collegato a un altro account Dulà.' : 'Collegamento non riuscito. Riprova.' } : { ok: true }; },
     async resetPw(email) { const { error } = await this.sb.auth.resetPasswordForEmail(email, { redirectTo: this.redirect() }); return error ? { error: 'Invio non riuscito. Riprova tra qualche minuto.' } : { ok: true, msg: "Se l'email ha un account, trovi il link per cambiare password." }; },
-    async signOut() { await this.sb.auth.signOut(); this.me = null; },
-    async saveProfile(p) { const { data, error } = await this.sb.from('profiles').update(p).eq('id', this.uid).select('card_no').maybeSingle(); if (error) return { error: /username/.test(error.message) ? 'Username già preso.' : 'Salvataggio non riuscito.' }; Object.assign(this.me, p); if (data && data.card_no) this.me.card_no = data.card_no; return { ok: true }; },
+    async signOut() { await this.sb.auth.signOut(); this.me = null; this.uid = null; this.admin = false; this.going = new Set(); this.checkins = []; this._keep(); },
+    async saveProfile(p) { const { data, error } = await this.sb.from('profiles').update(p).eq('id', this.uid).select('card_no').maybeSingle(); if (error) return { error: /username/.test(error.message) ? 'Username già preso.' : 'Salvataggio non riuscito.' }; if (!data) return { error: 'Salvataggio non riuscito.' }; Object.assign(this.me, p); if (data.card_no) this.me.card_no = data.card_no; this._keep(); return { ok: true }; },
     async usernameFree(u) { const { data } = await this.sb.rpc('username_free', { p_username: u }); return data !== false; },
-    async setGoing(eid, on, pr) { const { error } = await this.sb.rpc('go', { p_event: eid, p_on: on, p_pr: pr || null }); if (!error) on ? this.going.add(eid) : this.going.delete(eid); },
+    async setGoing(eid, on, pr) { const { error } = await this.sb.rpc('go', { p_event: eid, p_on: on, p_pr: pr || null }); if (error) return { error: 'Non sono riuscito a salvarlo. Riprova.' }; if (on) this.going.add(eid); else this.going.delete(eid); if (on && pr) this.goingPr[eid] = pr; this._keep(); return { ok: true }; },
     async checkIn(eid) {
       let pos; try { pos = await this.geolocate(); } catch (e) { return 'Attiva la posizione per fare check-in: serve solo a verificare che sei lì, non la salviamo.'; }
       const { data, error } = await this.sb.rpc('check_in', { p_event: eid, p_lat: pos[0], p_lon: pos[1] });
@@ -227,6 +253,7 @@
       for (const r of data || []) (out[r.event_id] = out[r.event_id] || []).push(r.display_name);
       return (this.friendsOn = out);
     },
+    async loadCounts(from, to) { const { data } = await this.sb.rpc('going_counts', { p_from: from, p_to: to }); return (this.counts = Object.fromEntries((data || []).map(r => [r.event_id, r.n]))); },
     async friends() { const { data } = await this.sb.rpc('my_friends'); return (data || []).map(r => ({ id: r.user_id, username: r.username, name: r.display_name || r.username, avatar: r.avatar, status: r.status, incoming: r.incoming })); },
     async addFriend(u) { const { data } = await this.sb.rpc('add_friend', { p_username: u }); return data || 'Non riuscito.'; },
     async answerFriend(id, ok) { await this.sb.rpc('answer_friend', { p_user: id, p_accept: ok }); },
@@ -240,7 +267,7 @@
     },
     async badges(uid) { const { data } = await this.sb.from('badges').select('code,month').eq('user_id', uid || this.uid); return data || []; },
     // Pre-accesso. Se il database non ha ancora queste funzioni, il sito resta aperto come prima.
-    async appState() { const { data, error } = await this.sb.rpc('app_state'); if (!error && data) this.gate = data; return this.gate; },
+    async appState() { const { data, error } = await this.sb.rpc('app_state'); if (!error && data) { this.gate = data; this._keep(); } return this.gate; },
     async myPass() { const { data } = await this.sb.rpc('my_pass'); return data || { card_no: this.me && this.me.card_no, members: this.gate.members || 0, invited: 0 }; },
     async setInviter(u) { const { data } = await this.sb.rpc('set_inviter', { p_username: u }); return data || 'non valido'; },
     async adminOpen(open, opensAt) { const { data, error } = await this.sb.rpc('admin_open', { p_open: !!open, p_opens_at: opensAt || null }); if (error) throw error; this.gate = data; return data; },
@@ -263,10 +290,26 @@
     async claimAdmin() { const { data } = await this.sb.rpc('claim_admin'); if (data) this.admin = true; return !!data; },
     async adminStats() { const { data, error } = await this.sb.rpc('admin_stats'); if (error) throw error; return data; },
     async adminMembers() { const { data, error } = await this.sb.rpc('admin_members'); if (error) throw error; return data || []; },
+    async adminPassi() { const { data, error } = await this.sb.rpc('admin_passi'); if (error) throw error; return data || {}; },
+    async track(what) { await this.sb.rpc('track', { p_what: what }); },
     async adminResolve(id, status) { await this.sb.from('reports').update({ status }).eq('id', id); },
-    async deleteMe() { await this.sb.rpc('delete_me'); await this.sb.auth.signOut(); this.me = null; },
-    ping() { this.sb && this.sb.rpc('ping', { p_visitor: D.visitor() }).then(() => {}, () => {}); },
+    async deleteMe() { await this.sb.rpc('delete_me'); await this.signOut(); },
+    async ping() { await this.sb.rpc('ping', { p_visitor: D.visitor() }); },
   });
+
+  // Ogni azione aspetta il database. Senza rete risponde con quello che c'è qui, invece di rompersi.
+  const NET = 'Non riesco a collegarmi. Controlla la rete e riprova.', E = () => ({ error: NET }), T = () => { throw new Error(NET); };
+  const OFF = {
+    signInGoogle: E, signInEmail: E, signUpEmail: E, joinWithUsername: E, linkGoogle: E, resetPw: E, saveProfile: E, updatePw: E, setGoing: E,
+    usernameFree: () => true, adminExists: () => true, claimAdmin: () => false,
+    checkIn: () => NET, addFriend: () => NET, becomePr: () => NET, report: () => NET, setInviter: () => NET,
+    friends: () => [], boardUsers: () => [], boardPr: () => [], pastWinners: () => [], badges: () => [], prList: () => [], offersFor: () => [],
+    loadFriendsGoing: () => ({}), loadCounts: () => ({}), myPass: () => ({}), prStats: () => ({}), myOffers: () => ({}), prPublic: () => null,
+    appState() { return this.gate; }, wrapped: y => Object.assign(D.sampleWrapped(y), { sample: true }),
+    adminStats: T, adminMembers: T, adminPassi: T, adminOpen: T, deleteMe: T, signOut: T,
+    answerFriend: () => {}, setOffer: () => {}, prClick: () => {}, adminResolve: () => {}, track: () => {}, ping: () => {},
+  };
+  for (const k of Object.keys(OFF)) { const f = Cloud[k]; Cloud[k] = async function (...a) { return (await this.up()) ? f.apply(this, a) : OFF[k].apply(this, a); }; }
 
   D.store = CFG.supabaseUrl && CFG.supabaseKey ? Cloud : Demo;
   D.Demo = Demo;

@@ -1,6 +1,8 @@
 /* Dulà: utilità, serate, consiglio della sera, avatar, grafiche. */
 (function () {
   const D = (window.D = {});
+  // Radice del sito: vale anche quando la pagina aperta è /s/serata/ o /capodanno/.
+  D.ROOT = new URL('../', document.currentScript.src).href;
   D.$ = (s, r = document) => r.querySelector(s);
   D.$$ = (s, r = document) => [...r.querySelectorAll(s)];
   D.esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -20,6 +22,16 @@
   D.fmtDay = key => D.noon(key).toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long' });
   D.fmtShort = key => D.noon(key).toLocaleDateString('it-IT', { day: 'numeric', month: 'short' });
   D.fmtTime = d => pad(d.getHours()) + ':' + pad(d.getMinutes());
+  // Le notti che contano: nome breve, come si dice, indirizzo della pagina. Le stesse stanno in scraper/pagine.py.
+  D.SPECIAL = {
+    '12-24': ['Vigilia', 'la Vigilia', 'vigilia'], '12-25': ['Natale', 'a Natale', 'natale'], '12-26': ['Santo Stefano', 'a Santo Stefano', 'santo-stefano'],
+    '12-31': ['Capodanno', 'a Capodanno', 'capodanno'], '01-05': ['Befana', 'la notte della Befana', 'befana'], '02-14': ['San Valentino', 'a San Valentino', 'san-valentino'],
+    '08-15': ['Ferragosto', 'a Ferragosto', 'ferragosto'], '10-31': ['Halloween', 'ad Halloween', 'halloween'],
+  };
+  D.slugNight = slug => {
+    const md = Object.keys(D.SPECIAL).find(k => D.SPECIAL[k][2] === slug); if (!md) return null;
+    const t = D.tonight(), y = +t.slice(0, 4); return (y + '-' + md >= t ? y : y + 1) + '-' + md;
+  };
   D.nightLabel = key => { const t = D.tonight(); if (key === t) return 'stasera'; if (key === D.dk(D.addD(D.noon(t), 1))) return 'domani'; return D.fmtDay(key); };
   D.km = (a, b) => { const r = Math.PI / 180, x = (b[0] - a[0]) * r, y = (b[1] - a[1]) * r, s = Math.sin(x / 2) ** 2 + Math.cos(a[0] * r) * Math.cos(b[0] * r) * Math.sin(y / 2) ** 2; return 12742 * Math.asin(Math.sqrt(s)); };
   D.daysLeftInMonth = () => { const n = D.now(); return new Date(n.getFullYear(), n.getMonth() + 1, 0).getDate() - n.getDate(); };
@@ -38,7 +50,7 @@
   D.eventFromRow = r => fin({ id: r.id, v: r.venue_id, title: r.title, night: r.night, start: new Date(r.starts_at), end: new Date(r.ends_at), timed: r.time_confirmed, g: r.genres || [], kind: r.kind, age: r.min_age || 0, price: r.price || '', note: r.note || '', x: r.cancelled });
 
   D.mapsUrl = v => 'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent([v.name, v.addr, v.town].filter(Boolean).join(', '));
-  D.ageTag = e => e.age ? `<span class="tag a${e.age}">${e.age}+</span>` : '<span class="tag a0">Età non indicata</span>';
+  D.ageTag = e => e.age ? `<span class="tag a${e.age}">${e.age}+</span>` : '';
   D.shortPrice = p => !p ? '' : p.length > 26 ? p.split(/[;,]/)[0] : p;
   D.isFree = p => /gratis|libero|omaggio|free/i.test(p || '');
 
@@ -60,9 +72,13 @@
     if (vis >= 2) why.push(`Ci hai fatto ${vis} check-in`);
     const fr = friendsOn(e.id);
     if (fr.length) { s += Math.min(3, fr.length) * 1.3; why.unshift(fr.length === 1 ? `Ci va ${fr[0]}` : `Ci vanno ${fr[0]} e ${fr.length === 2 ? fr[1] : 'altri ' + (fr.length - 1)}`); }
-    const d = D.dist(v, me, towns), rad = (me && me.radius_km) || 40;
-    s -= d / 22; if (d > rad) s -= (d - rad) / 8;
-    if (d <= rad) why.push(`A ${d} km da ${(me && me.home_town) || 'Udine'}`);
+    const n = (ctx.counts && ctx.counts[e.id]) || 0;
+    if (n) { s += Math.min(3, n / 4); why.push(`Ci vanno in ${n}`); }
+    if (e.timed) s += 0.8;
+    if (e.price) s += 0.3;
+    // Finché non sappiamo da dove parti, la distanza non conta.
+    const known = !!(me && towns[me.home_town]), d = D.dist(v, me, towns), rad = (me && me.radius_km) || 40;
+    if (known) { s -= d / 22; if (d > rad) s -= (d - rad) / 8; if (d <= rad) why.push(`A ${d} km da ${me.home_town}`); }
     if (D.isFree(e.price)) { s += 0.6; why.push('Ingresso gratis'); }
     if (!e.age && D.myAge(me) < 18) s -= 1.2;
     return { e, s, why: why.slice(0, 3), d };
@@ -287,7 +303,7 @@
     pr_mese: ['PR del mese', 'Primo nella classifica PR'],
     pr_podio: ['Podio PR', 'Secondo o terzo nella classifica PR'],
     pr_prezzo: ['Miglior prezzo', 'Prezzo più basso tra i primi 20 PR'],
-    fondatore: ['Fondatore', "Iscritto prima dell'apertura di Dulà"],
+    fondatore: ['Fondatore', "Su Dulà da prima dell'apertura"],
     apripista: ['Apripista', "Tra i 10 che hanno portato più amici prima dell'apertura"],
   };
   D.badgeArt = (code, on) => {

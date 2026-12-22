@@ -4,6 +4,7 @@
   const S = (D.share = {});
   const INK = '#fff0f5', WINE = '#1f0817', LIME = '#dcff4f', ON = '#1e0716';
 
+  S.site = D.ROOT.replace(/^https?:\/\//, '').replace(/\/$/, '');
   S.ready = async () => { try { await Promise.all(['900', '800', '600'].map(w => document.fonts.load(`${w} 80px Archivo`))); } catch (e) {} };
   function cv() { const c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d'); x.textBaseline = 'alphabetic'; return [c, x]; }
   function font(x, size, weight = 800, wide = true) { x.font = `${weight} ${size}px Archivo, Arial, sans-serif`; try { x.fontStretch = wide ? 'expanded' : 'normal'; } catch (e) {} }
@@ -67,7 +68,7 @@
     await avatarAt(x, d.avatar, 540, 1080, 170, LIME);
     font(x, 64, 800); x.fillStyle = INK; x.textAlign = 'center'; x.fillText(d.name, 540, 1340);
     font(x, 44, 600, false); x.fillStyle = '#d2a6bd'; x.fillText(`${pl(d.nights, 'serata', 'serate')}, ${pl(d.venues, 'locale', 'locali')}`, 540, 1410); x.textAlign = 'left';
-    logo(x, 90, 1790, INK); font(x, 30, 600, false); x.fillStyle = '#d2a6bd'; x.fillText('Mi superi? Entra su Dulà', 470, 1778);
+    logo(x, 90, 1790, INK); font(x, 30, 600, false); x.fillStyle = '#d2a6bd'; x.fillText('Mi superi? ' + S.site, 420, 1778);
     return c;
   };
 
@@ -87,22 +88,24 @@
     row('Chi sono di notte', w.archetype);
     if (w.crew) row('Sempre con', w.crew.name);
     await avatarAt(x, me.avatar, 900, 1740, 80, INK);
-    logo(x, 90, 1790, INK, LIME);
+    logo(x, 90, 1770, INK, LIME); font(x, 32, 600, false); x.fillStyle = INK; x.fillText(S.site, 92, 1824);
     return c;
   };
 
-  /* Serata: storia "io ci vado". */
+  /* Serata: storia con l'invito e l'indirizzo del sito, perché dalla storia si possa arrivare. */
   S.eventCard = async (e, v, me) => {
     await S.ready(); const [c, x] = cv();
     x.fillStyle = '#2c0d22'; x.fillRect(0, 0, W, H);
-    const art = await img(D.poster(e, 1080, 1150), 1080, 1150); if (art) x.drawImage(art, 0, 0, 1080, 1150);
+    const art = await img(D.poster(e, 1080, 1050), 1080, 1050); if (art) x.drawImage(art, 0, 0, 1080, 1050);
     font(x, 40, 700, false); x.fillStyle = (D.KIND[e.kind] || D.KIND.clu)[1];
-    x.fillText(D.cap(D.nightLabel(e.night)) + (e.t ? ', ' + e.t : ''), 90, 1080);
-    const y = block(x, e.title, 90, 1210, 100, 900, INK, 900, 0.98, 3);
-    font(x, 44, 600, false); x.fillStyle = '#d2a6bd'; x.fillText(v.name + ', ' + v.town, 90, y + 40);
-    await avatarAt(x, me.avatar, 150, 1640, 62, LIME);
-    font(x, 52, 800); x.fillStyle = INK; x.fillText((me.display_name || me.username || 'Io') + ' ci va', 240, 1658);
-    logo(x, 90, 1830, INK);
+    x.fillText(D.cap(D.fmtDay(e.night)) + (e.t ? ', ' + e.t : ''), 90, 980);
+    const y = block(x, e.title, 90, 1105, 100, 900, INK, 900, 0.98, 3);
+    font(x, 44, 600, false); x.fillStyle = '#d2a6bd'; x.fillText(v.name + ', ' + v.town, 90, Math.min(y + 30, 1430));
+    x.fillStyle = LIME; rr(x, 90, 1500, 900, 170, 85); x.fill();
+    if (me) await avatarAt(x, me.avatar, 178, 1585, 62, ON);
+    font(x, 58, 800); x.fillStyle = ON; x.textAlign = me ? 'left' : 'center'; x.fillText(me ? 'Ci vado. Ci vieni?' : 'Ci vieni?', me ? 270 : 540, 1605); x.textAlign = 'left';
+    logo(x, 90, 1790, INK);
+    font(x, 36, 700, false); x.fillStyle = LIME; x.textAlign = 'right'; x.fillText(S.site, 990, 1782); x.textAlign = 'left';
     return c;
   };
 

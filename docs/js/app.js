@@ -1,7 +1,8 @@
 /* Dulà: schermate e navigazione. Chi entra deve capire subito cosa fare: una schermata, un'azione principale. */
 (function () {
   const D = window.D, $ = D.$, $$ = D.$$, esc = D.esc, S = () => D.store, main = $('#main');
-  const st = { night: null, filter: 'all', q: '', board: 'users', fr: false };
+  // pending: la serata scelta da chi non ha ancora lo username. from: chi ha mandato il link.
+  const st = { night: null, filter: 'all', q: '', board: 'users', fr: false, pending: null, from: null, reqs: [], install: null };
   let mapInst = null, timers = [], lastFocus = null;
   const SPIN = '<div class="spin" role="status" aria-label="Caricamento"></div>';
 
@@ -11,11 +12,22 @@
     euro: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 6.5A7 7 0 1 0 17 17.5M4 10h9M4 14h9"/></svg>',
     info: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg>',
     x: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>',
+    user: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="4"/><path d="M4.5 20.5c.8-4 3.8-6 7.500-6s6.700 2 7.500 6"/></svg>',
     google: '<svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.6 5.4 2.6 13.3l7.9 6.1C12.4 13.7 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.3 5.5-4.8 7.2l7.7 6c4.5-4.2 6.9-10.3 6.9-17.7z"/><path fill="#FBBC05" d="M10.5 28.6c-.5-1.4-.8-3-.8-4.6s.3-3.2.8-4.6l-7.9-6.1C.9 16.6 0 20.2 0 24s.9 7.4 2.6 10.7l7.9-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.7-6c-2.1 1.4-4.9 2.3-8.2 2.3-6.3 0-11.6-4.2-13.5-9.9l-7.9 6.1C6.6 42.6 14.6 48 24 48z"/></svg>',
   };
   const FILTERS = [['all', 'Tutte'], ['clu', 'Club', '#dcff4f'], ['liv', 'Live', '#ff86bb'], ['ape', 'Aperitivo', '#9fd8ff'], ['pia', 'Piazza', '#ffb877'], ['free', 'Gratis'], ['near', 'Vicino a te']];
   const first = me => ((me && (me.display_name || me.username)) || '').split(' ')[0];
-  const link = h => location.origin + location.pathname + h;
+  const link = h => D.ROOT + h;
+  // La pagina di una serata ha la sua anteprima su WhatsApp e Instagram; ?da= dice chi l'ha mandata.
+  const evLink = (id, q) => D.ROOT + 's/' + encodeURIComponent(id) + '/' + (q || (S().me && S().me.username ? '?da=' + encodeURIComponent(S().me.username) : ''));
+  const prLink = (h, id) => evLink(id, '?pr=' + encodeURIComponent(h));
+  const wa = t => 'https://wa.me/?text=' + encodeURIComponent(t);
+  const once = (k, f) => { try { if (sessionStorage.getItem('dula-' + k)) return; sessionStorage.setItem('dula-' + k, 1); } catch (e) {} f(); };
+
+  /* ---------- chi guarda senza account ---------- */
+  const TOWN = 'dula-paese';
+  function guest() { let t = null; try { t = localStorage.getItem(TOWN); } catch (e) {} return { home_town: t && S().towns[t] ? t : null, radius_km: 40, likes: [], taste: {} }; }
+  const who = () => S().me || guest();
   const pl = (n, a, b) => (n === 1 ? a : b);
   const ev = id => S().events.find(e => e.id === id);
   const shares = () => { try { return +localStorage.getItem('dula-shares') || 0; } catch (e) { return 0; } };
@@ -31,7 +43,7 @@
   const INV = 'dula-invito';
   function setInvite(u) { try { localStorage.setItem(INV, JSON.stringify({ u: String(u).toLowerCase().replace(/^@/, ''), at: Date.now() })); } catch (e) {} }
   function getInvite() { try { const a = JSON.parse(localStorage.getItem(INV) || 'null'); if (a && a.u && Date.now() - a.at < 30 * 864e5) return a.u; } catch (e) {} return null; }
-  const inviteLink = me => link('#/invito/' + encodeURIComponent(me.username));
+  const inviteLink = me => link('?da=' + encodeURIComponent(me.username));
 
   /* ---------- link dei PR: chi arriva da lì resta "del PR" per 48 ore ---------- */
   const ATTR = 'dula-pr-link';
@@ -41,31 +53,36 @@
   /* ---------- pannello ---------- */
   function openSheet(html, mount, keep) {
     const sh = $('#sheet'), card = $('.sheet-card', sh), y = card.scrollTop;
-    if (sh.hidden) lastFocus = document.activeElement;
+    // Il tasto indietro del telefono chiude il pannello, non il sito.
+    if (sh.hidden) { lastFocus = document.activeElement; history.pushState({ sheet: 1 }, ''); }
     $('#sheetBody').innerHTML = html; sh.hidden = false; document.body.style.overflow = 'hidden';
     card.scrollTop = keep ? y : 0;
     if (mount) mount($('#sheetBody'));
     const t = $('#sheetTitle'); if (t && !keep) { t.tabIndex = -1; t.focus({ preventScroll: true }); }
   }
-  function closeSheet(silent) {
+  // how: true = chiuso dal codice, 'back' = chiuso con il tasto indietro, vuoto = chiuso dalla persona.
+  function closeSheet(how) {
+    st.pending = null;
     const sh = $('#sheet'); if (sh.hidden) return;
     sh.hidden = true; document.body.style.overflow = ''; $('#sheetBody').innerHTML = '';
-    if (!silent && lastFocus && lastFocus.focus) lastFocus.focus({ preventScroll: true });
+    if (history.state && history.state.sheet) { if (how) history.replaceState(null, ''); else history.back(); }
+    if (how !== true && lastFocus && lastFocus.focus) lastFocus.focus({ preventScroll: true });
   }
+  window.addEventListener('popstate', () => { if (!$('#sheet').hidden && !(history.state && history.state.sheet)) closeSheet('back'); });
   async function shareSheet(title, make, name, text) {
     openSheet(`<div class="sheet-pad"><h2 class="x" id="sheetTitle">${title}</h2><p class="mu">Formato storia, pronta per Instagram, TikTok e WhatsApp.</p><div id="shPrev">${SPIN}</div><button class="btn wide" id="shGo" style="margin-top:18px" disabled>Condividi</button><p class="xs fa" style="margin-top:10px">Dal computer l'immagine si scarica: poi la carichi dal telefono.</p></div>`);
     const c = await make(); if (!$('#shPrev')) return;
     $('#shPrev').innerHTML = D.share.preview(c);
     const b = $('#shGo'); b.disabled = false;
-    b.onclick = async () => { const r = await D.share.send(c, name, text); if (r !== 'cancel') bumpShares(); if (r === 'download') D.toast('Immagine scaricata'); };
+    b.onclick = async () => { const r = await D.share.send(c, name, text); if (r !== 'cancel') { bumpShares(); S().track('condivide'); } if (r === 'download') D.toast('Immagine scaricata'); };
   }
 
   /* ---------- testata ---------- */
   function chrome(mode, key) {
-    const top = $('#top'); top.hidden = mode === 'none'; top.classList.toggle('pub', mode === 'pub');
+    const top = $('#top'), me = S().me; top.hidden = mode === 'none'; top.classList.toggle('pub', mode === 'pub');
     $('.nav').hidden = mode !== 'app'; $('#enterBtn').hidden = mode !== 'pub';
-    if (mode === 'app' && S().me) $('#navAva').innerHTML = D.avatar(S().me.avatar);
-    $$('.nav a').forEach(a => { const on = a.dataset.nav === key; a.classList.toggle('on', on); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+    if (mode === 'app') { const a = $('#navAva'); a.innerHTML = me ? D.avatar(me.avatar) : I.user; a.classList.toggle('out', !me); $('#navTu').textContent = me ? 'Tu' : 'Entra'; }
+    $$('.nav a').forEach(a => { const on = a.dataset.navKey === key; a.classList.toggle('on', on); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
   }
 
   /* ---------- percorsi ---------- */
@@ -75,24 +92,28 @@
     if (mapInst) { mapInst.destroy(); mapInst = null; }
     document.body.style.overflow = '';
     const parts = location.hash.replace(/^#\/?/, '').split('/').map(p => { try { return decodeURIComponent(p); } catch (e) { return p; } });
-    const me = S().me, ready = !!(me && me.username), r = parts[0] || '';
+    const me = S().me, ready = !!(me && me.username), r = parts[0] || '', shut = closed(), free = !me && !shut;
+    const bar = ready || free ? 'app' : 'pub', home = () => history.replaceState(null, '', link('#/'));
     window.scrollTo({ top: 0, behavior: 'instant' });
     $('#preBar').hidden = !(ready && S().admin && !S().isOpen());
-    if (r === 'invito' && parts[1]) { if (!me || parts[1].toLowerCase() !== me.username) setInvite(parts[1]); location.replace('#/'); return; }
-    if (r === 'p' && parts[1] && parts[2]) { setAttr(parts[1], parts[2]); S().prClick(parts[1], parts[2]); location.replace('#/e/' + encodeURIComponent(parts[2])); return; }
-    if (r === 'privacy') { chrome(ready ? 'app' : 'pub'); return viewPrivacy(); }
-    if (r === 'pr' && parts[1]) { chrome(ready ? 'app' : 'pub'); return viewPrPublic(parts[1].toLowerCase()); }
+    if (r === 'invito' && parts[1]) { if (!me || parts[1].toLowerCase() !== me.username) setInvite(parts[1]); location.replace(link('#/')); return; }
+    if (r === 'p' && parts[1] && parts[2]) { setAttr(parts[1], parts[2]); S().prClick(parts[1], parts[2]); location.replace(link('#/e/' + encodeURIComponent(parts[2]))); return; }
+    if (r === 'privacy') { chrome(bar); return viewPrivacy(); }
+    if (r === 'pr' && parts[1]) { chrome(bar); return viewPrPublic(parts[1].toLowerCase()); }
     if (r === 'e' && parts[1]) {
-      history.replaceState(null, '', '#/');
-      if (ready && closed()) { chrome('none'); viewWait(); } else if (ready) { chrome('app', 'stasera'); viewHome(); } else if (me) { chrome('none'); viewOnboarding(); } else { chrome('none'); viewLanding(); }
+      home();
+      const e = ev(parts[1]); if (e && e.end > D.now()) st.night = e.night;
+      if (free || (ready && !shut)) { chrome('app', 'stasera'); viewHome(); } else if (ready) { chrome('none'); viewWait(); } else if (me) { chrome('none'); viewOnboarding(); } else { chrome('none'); viewLanding(); }
       openEvent(parts[1]); return;
     }
-    if (!me) { chrome('none'); return viewLanding(); }
-    if (!ready) { chrome('none'); return viewOnboarding(); }
+    if (!me && shut) { chrome('none'); return viewLanding(); }
+    if (me && !ready) { chrome('none'); return viewOnboarding(); }
+    // Le pagine personali chiedono lo username, tutto il resto si guarda liberamente.
+    if (!me && ['tu', 'wrapped', 'admin'].includes(r)) { home(); chrome('app', 'stasera'); viewHome(); return openAuth(r === 'admin' ? 'login' : 'choose'); }
     // In pre-apertura restano aperte solo la pagina admin e l'area PR (per prenotare nome e prezzi).
-    if (closed() && r !== 'admin' && !(r === 'tu' && parts[1] === 'pr')) { chrome('none'); return viewWait(); }
+    if (shut && r !== 'admin' && !(r === 'tu' && parts[1] === 'pr')) { chrome('none'); return viewWait(); }
     const key = { '': 'stasera', mappa: 'mappa', classifiche: 'classifiche', tu: 'tu', wrapped: 'tu', admin: 'tu' }[r] || 'stasera';
-    chrome(closed() && r === 'tu' ? 'none' : 'app', key);
+    chrome(shut && r === 'tu' ? 'none' : 'app', key);
     if (r === 'mappa') return viewMap();
     if (r === 'classifiche') return viewBoards();
     if (r === 'tu' && parts[1] === 'pr') return viewPrDash();
@@ -106,9 +127,10 @@
   function evRow(e, opt = {}) {
     const v = S().venues[e.v], k = D.KIND[e.kind] || D.KIND.clu, going = S().going.has(e.id), fr = S().friendsOn[e.id] || [];
     const side = e.x ? '<span class="tag x0">Annullata</span>' : D.ageTag(e);
-    const extra = going ? '<span class="me">Ci vai</span>' : fr.length ? `<span>${esc(fr[0])}${fr.length > 1 ? ' +' + (fr.length - 1) : ''}</span>` : opt.price ? `<span>${esc(opt.price)}</span>` : '';
+    const n = S().counts[e.id] || 0;
+    const extra = going ? '<span class="me">Ci vai</span>' : fr.length ? `<span>${esc(fr[0])}${fr.length > 1 ? ' +' + (fr.length - 1) : ''}</span>` : n ? `<span>Ci vanno in ${n}</span>` : opt.price ? `<span>${esc(opt.price)}</span>` : '';
     const when = opt.day ? D.fmtShort(e.night) : e.timed ? e.t : 'Da conf.';
-    return `<button type="button" class="ev${e.x ? ' gone' : ''}" data-ev="${e.id}" style="--k:${k[1]}"><span class="h${e.timed || opt.day ? '' : ' tbd'}">${when}</span><span><span class="t">${esc(e.title)}</span><span class="w">${esc(v.name)}, ${esc(v.town)}${opt.dist ? ', ' + D.dist(v, S().me, S().towns) + ' km' : ''}</span></span><span class="r">${side}${extra}</span></button>`;
+    return `<button type="button" class="ev${e.x ? ' gone' : ''}" data-ev="${e.id}" style="--k:${k[1]}"><span class="h${e.timed || opt.day ? '' : ' tbd'}">${when}</span><span><span class="t">${esc(e.title)}</span><span class="w">${esc(v.name)}, ${esc(v.town)}${opt.dist ? ', ' + D.dist(v, who(), S().towns) + ' km' : ''}</span></span><span class="r">${side}${extra}</span></button>`;
   }
 
   /* ================= landing ================= */
@@ -169,26 +191,32 @@
         const u = cleanU(inp.value);
         if (!/^[a-z0-9._]{3,20}$/.test(u)) { say('Da 3 a 20 caratteri: lettere, numeri, punto e trattino basso.'); inp.focus(); return; }
         go.disabled = true; go.textContent = 'Un attimo...';
-        const done = () => { go.disabled = false; go.textContent = label; };
-        if (!(await S().usernameFree(u))) { done(); say(`@${u} è già preso. Provane un altro.`); inp.focus(); return; }
-        const me = S().me;
-        const r = me ? await S().saveProfile({ username: u, avatar: me.avatar && Object.keys(me.avatar).length ? me.avatar : D.randomAvatar(u) }) : await S().joinWithUsername(u, D.randomAvatar(u + ':' + Date.now()));
+        const done = () => { go.disabled = false; go.textContent = label; }, pend = st.pending, town = guest().home_town;
+        let r; const me = S().me;
+        try {
+          if (!(await S().usernameFree(u))) { done(); say(`@${u} è già preso. Provane un altro.`); inp.focus(); return; }
+          r = me ? await S().saveProfile({ username: u, avatar: me.avatar && Object.keys(me.avatar).length ? me.avatar : D.randomAvatar(u) }) : await S().joinWithUsername(u, D.randomAvatar(u + ':' + Date.now()), town ? { home_town: town } : null);
+        } catch (x) { r = { error: 'Non riesco a collegarmi. Riprova.' }; }
         done();
         if (r.error) { say(r.error); if (!me && S().me) route(); return; }
-        const inv = getInvite(); if (inv && inv !== u) { try { await S().setInviter(inv); } catch (x) {} }
-        closeSheet(true); S().ping();
-        if (location.hash.replace(/^#\/?/, '')) location.hash = '#/'; else route();
-        D.toast(closed() ? 'Sei dentro. Ecco la tua tessera.' : `Sei dentro, @${u}.`);
-        setTimeout(() => { if (S().me && S().me.username === u) openAvatar(true); }, 700);
+        S().track('entra');
+        // Chi arriva dal link di un amico gli manda la richiesta: l'amico decide se accettarla.
+        const inv = getInvite(); let asked = false;
+        if (inv && inv !== u) { try { await S().setInviter(inv); asked = (await S().addFriend(inv)) === 'ok'; } catch (x) {} }
+        closeSheet(true); S().ping(); route();
+        if (pend && !closed()) { await setGoing(pend.id, true, pend.pr); return; }
+        D.toast(closed() ? 'Sei dentro. Ecco la tua tessera.' : asked ? `Sei dentro. Richiesta di amicizia mandata a @${inv}.` : `Sei dentro, @${u}.`);
+        setTimeout(() => { if (S().me && S().me.username === u && $('#sheet').hidden) openAvatar(true); }, 900);
       };
       if (inp.value) inp.oninput();
     });
   }
-  function openAuth(mode, why) {
+  function openAuth(mode, why, label) {
     if (mode === 'login' || mode === 'email') return openLogin(mode, why);
     openSheet(`<div class="sheet-pad"><h2 class="x" id="sheetTitle">Entra in Dulà</h2>
       <p class="mu" style="margin:8px 0 18px">${esc(why || 'Ti basta uno username. Niente email, niente password.')}</p>
-      ${joinHtml('s')}
+      ${getInvite() ? `<p class="sm" style="margin:-8px 0 16px">Entrando mandi la richiesta di amicizia a @${esc(getInvite())}.</p>` : ''}
+      ${joinHtml('s', '', label)}
       <p class="sm mu" style="margin-top:20px">Hai già un account? <button class="lk" type="button" data-auth="login">Accedi con Google o email</button></p>
       <p class="xs fa" style="margin-top:16px">Entrando accetti la <a href="#/privacy">privacy</a> di Dulà. Serve avere almeno 14 anni.</p></div>`, root => {
       bindJoin(root); setTimeout(() => { const i = $('[data-join] input', root); if (i) i.focus(); }, 60);
@@ -312,70 +340,133 @@
   }
 
   /* ================= stasera ================= */
+  /* Le notti da scegliere: stasera, domani, ogni giorno con almeno una serata nelle prossime due settimane
+     e le feste grandi (Capodanno, Ferragosto...) fino a due mesi prima. */
   function nights() {
-    const t = D.tonight(), base = D.noon(t), out = [[t, 'Stasera'], [D.dk(D.addD(base, 1)), 'Domani']];
-    for (let i = 2; i < 8; i++) { const x = D.addD(base, i); if (x.getDay() === 6) { out.push([D.dk(x), 'Sabato ' + x.getDate()]); break; } }
-    if (out.length < 3) { const x = D.addD(base, 2); out.push([D.dk(x), D.cap(x.toLocaleDateString('it-IT', { weekday: 'long' }))]); }
+    const t = D.tonight(), base = D.noon(t), now = D.now(), cnt = {}, out = [];
+    for (const e of S().events) if (e.night >= t && !e.x && e.end > now && D.allowed(e, S().me)) cnt[e.night] = (cnt[e.night] || 0) + 1;
+    for (let i = 0; i < 61; i++) {
+      const x = D.addD(base, i), k = D.dk(x), n = cnt[k] || 0, sp = D.SPECIAL[k.slice(5)];
+      if (i > 1 && (!n || (i > 14 && !(sp && n >= 5)))) continue;
+      const wd = x.toLocaleDateString('it-IT', { weekday: 'long' }), d = x.getDate();
+      out.push({ k, n, sp: !!sp, label: i === 0 ? 'Stasera' : i === 1 ? 'Domani' : sp ? sp[0] : D.cap(wd.slice(0, 3)) + ' ' + d, name: i === 0 ? 'Stasera' : i === 1 ? 'Domani' : sp ? sp[0] : D.cap(wd) + ' ' + d, phrase: i === 0 ? 'stasera' : i === 1 ? 'domani' : sp ? sp[1] : wd + ' ' + d });
+    }
     return out;
   }
-  const ctx = () => ({ me: S().me, venues: S().venues, towns: S().towns, friendsOn: id => S().friendsOn[id] || [], visits: S().visits(), dismissed: S().dismissed });
+  const nightOf = () => nights().find(n => n.k === st.night) || { k: st.night, n: 0, name: '', label: '', phrase: '' };
+  function pickNight() { const ns = nights(); if (!st.night || !ns.some(n => n.k === st.night)) st.night = (ns.find(n => n.n) || ns[0]).k; return ns; }
+  const daysIn = ns => ns.map(n => `<button type="button" data-night="${n.k}" aria-pressed="${n.k === st.night}"${n.sp ? ' class="sp"' : ''}><b>${esc(n.label)}</b><span>${n.n ? n.n + ' ' + pl(n.n, 'serata', 'serate') : 'niente'}</span></button>`).join('');
+  function setNight(k) {
+    st.night = k;
+    const box = $('.days'); if (box) $$('button', box).forEach(b => { const on = b.dataset.night === k; b.setAttribute('aria-pressed', on); if (on) box.scrollTo({ left: b.offsetLeft - (box.clientWidth - b.offsetWidth) / 2, behavior: D.RM ? 'auto' : 'smooth' }); });
+    if ($('#homeH')) { if (st.q) { st.q = ''; $('#q').value = ''; } homeTitle(); drawPick(); drawList(); }
+    if (mapInst && mapInst.setPins) mapInst.setPins(pinsFor(k), homeOf());
+  }
+  const ctx = () => ({ me: who(), venues: S().venues, towns: S().towns, friendsOn: id => S().friendsOn[id] || [], counts: S().counts, visits: S().visits(), dismissed: S().dismissed });
   function pinsFor(night) {
-    const by = {};
-    for (const e of S().events) if (e.night === night && !e.x && D.allowed(e, S().me)) (by[e.v] = by[e.v] || []).push(e);
+    const by = {}, now = D.now();
+    for (const e of S().events) if (e.night === night && !e.x && e.end > now && D.allowed(e, S().me)) (by[e.v] = by[e.v] || []).push(e);
     return Object.entries(S().venues).map(([vid, v]) => {
       const es = by[vid];
       if (!es) return { id: 'v:' + vid, lat: v.lat, lon: v.lon, dot: 1, n: 0 };
       return { id: es[0].id, lat: v.lat, lon: v.lon, n: es.length, color: (D.KIND[es[0].kind] || D.KIND.clu)[1], label: `${v.name}: ${es[0].title}` };
     });
   }
-  const homeOf = () => { const me = S().me; return me && (S().towns[me.home_town] || null); };
+  const homeOf = () => S().towns[who().home_town] || null;
 
+  function homeTitle() { const n = nightOf(); $('#homeH').textContent = S().me ? n.name + ' per te' : 'Dove si va ' + n.phrase + '?'; }
   function viewHome() {
-    const ns = nights();
-    if (!st.night || !ns.some(n => n[0] === st.night)) st.night = ns[0][0];
-    const lab = ns.find(n => n[0] === st.night)[1];
+    const ns = pickNight(), me = S().me, inv = me ? null : getInvite(), town = who().home_town;
+    const towns = Object.keys(S().towns).sort((x, y) => x.localeCompare(y, 'it'));
     main.innerHTML = `<div class="page with-map"><div>
-        <p class="hello">Ciao ${esc(first(S().me))}</p>
-        <h1 class="x" id="homeH" style="font-size:clamp(32px,7.5vw,46px);margin-bottom:16px">${esc(lab)} per te</h1>
-        <div class="seg" role="group" aria-label="Quale sera" id="nightSeg">${ns.map(([k, l]) => `<button type="button" data-night="${k}" aria-pressed="${k === st.night}">${esc(l)}</button>`).join('')}</div>
+        ${me ? `<p class="hello">Ciao ${esc(first(me))}</p>` : ''}
+        <h1 class="x" id="homeH" style="font-size:clamp(34px,8.500vw,50px)"></h1>
+        ${me ? '' : '<p class="mu lead-g">Discoteche, live, aperitivi e feste in piazza in tutto il Friuli Venezia Giulia. Guardi tutto gratis, senza registrarti.</p>'}
+        ${inv ? `<div class="invite row"><span class="grow">@${esc(inv)} ti ha invitato su Dulà.</span><button type="button" class="btn sm dark" data-auth="choose">Entra</button></div>` : ''}
+        <div id="reqBox"></div>
+        <div class="days" role="group" aria-label="Quale sera" id="nightSeg">${daysIn(ns)}</div>
+        <label class="from">Parto da <select id="fromTown">${town ? '' : '<option value="" selected>scegli il paese</option>'}${towns.map(t => `<option${t === town ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></label>
         <div id="pickBox"></div>
         <section class="sec"><div class="sec-h"><h2 class="x" id="listH" style="font-size:24px"></h2></div>
           <div class="search"><input type="search" id="q" placeholder="Cerca un locale, un paese, un DJ" aria-label="Cerca tra tutte le serate" value="${esc(st.q)}"></div>
           <div class="chips" role="group" aria-label="Filtra le serate">${FILTERS.map(([k, l, c]) => `<button class="chip" type="button" data-f="${k}" aria-pressed="${st.filter === k}">${c ? `<i class="dot" style="background:${c}"></i>` : ''}${l}</button>`).join('')}</div>
           <div id="listBox"></div>
         </section>
-        <p class="xs fa" style="margin-top:26px">Manca una serata? <button class="lk" type="button" data-report="serata">Segnalala</button></p>
+        ${me ? '' : `<section class="sec joinbox"><h2 class="x">Con chi ci vai?</h2><p class="mu" style="margin-top:10px">Con uno username segni dove vai, vedi dove vanno i tuoi amici e sali in classifica. Niente email, niente password.</p>${joinHtml('b')}<p class="sm mu">Sei già su Dulà? <button class="lk" type="button" data-auth="login">Accedi con Google o email</button></p></section>
+        <section class="sec"><div class="box"><h3>Fai il PR?</h3><p class="sm mu">Un link per ogni serata, i tuoi prezzi in vista e la classifica dei PR del mese.</p><button type="button" class="btn gh sm" data-auth="choose">Inizia da uno username</button></div></section>`}
+        <p class="xs fa" style="margin-top:26px">Manca una serata? <button class="lk" type="button" data-report="serata">Segnalala</button>${me ? '' : ' <a class="lk" href="#/privacy" style="margin-left:14px">Privacy</a>'}</p>
       </div><aside class="side" id="sideMap" aria-label="Mappa delle serate"></aside></div>`;
-    $('#nightSeg').onclick = e => { const b = e.target.closest('button'); if (!b) return; st.night = b.dataset.night; $$('#nightSeg button').forEach(x => x.setAttribute('aria-pressed', x === b)); $('#homeH').textContent = b.textContent + ' per te'; drawPick(); drawList(); if (mapInst) mapInst.setPins(pinsFor(st.night), homeOf()); };
-    $('.chips').onclick = e => { const b = e.target.closest('.chip'); if (!b) return; st.filter = st.filter === b.dataset.f ? 'all' : b.dataset.f; $$('.chips .chip').forEach(x => x.setAttribute('aria-pressed', x.dataset.f === st.filter)); drawList(); };
+    $('.chips').onclick = e => {
+      const b = e.target.closest('.chip'); if (!b) return;
+      if (b.dataset.f === 'near' && !who().home_town) { const s = $('#fromTown'); s.focus(); D.toast('Scegli prima da dove parti'); return; }
+      st.filter = st.filter === b.dataset.f ? 'all' : b.dataset.f; $$('.chips .chip').forEach(x => x.setAttribute('aria-pressed', x.dataset.f === st.filter)); drawList();
+    };
+    $('#fromTown').onchange = async e => {
+      const t = e.target.value; if (!t) return;
+      const o = e.target.querySelector('option[value=""]'); if (o) o.remove();
+      try { localStorage.setItem(TOWN, t); } catch (x) {}
+      if (S().me) { const r = await S().saveProfile({ home_town: t }); if (r.error) { D.toast(r.error); return; } }
+      if ($('#pickBox')) { drawPick(); drawList(); } if (mapInst && mapInst.setPins) mapInst.setPins(pinsFor(st.night), homeOf());
+    };
     let qt; $('#q').oninput = e => { clearTimeout(qt); qt = setTimeout(() => { st.q = e.target.value; drawList(); }, 160); };
-    drawPick(); drawList();
+    if (!me) bindJoin(main);
+    homeTitle(); drawPick(); drawList(); drawReqs();
+    const on = $('.days [aria-pressed="true"]'), bx = $('.days'); if (on) bx.scrollLeft = on.offsetLeft - (bx.clientWidth - on.offsetWidth) / 2;
     if (matchMedia('(min-width:1000px)').matches) { mapInst = D.Map($('#sideMap'), { geo: S().geo, towns: S().towns, onPin: id => openEvent(id) }); mapInst.setPins(pinsFor(st.night), homeOf()); }
-    const t = D.tonight();
-    S().loadFriendsGoing(t, D.dk(D.addD(D.noon(t), 10))).then(() => { if ($('#pickBox')) { drawPick(); drawList(); } }, () => {});
+    loadPeople();
+  }
+  /* Chi ci va: amici per nome, tutti gli altri solo come numero. */
+  function loadPeople() {
+    const t = D.tonight(), to = D.dk(D.addD(D.noon(t), 60));
+    Promise.all([S().loadFriendsGoing(t, to), S().loadCounts(t, to)]).then(([f, c]) => { if ($('#pickBox') && (Object.keys(f || {}).length || Object.keys(c || {}).length)) { drawPick(); drawList(); } }, () => {});
+  }
+  /* Richieste di amicizia in arrivo: si accettano dalla prima schermata. */
+  async function loadReqs() {
+    if (!S().me || !S().me.username) { st.reqs = []; return; }
+    st.reqs = (await S().friends()).filter(f => f.incoming && f.status !== 'accepted'); drawReqs();
+  }
+  function drawReqs() {
+    $('#navAva').parentElement.classList.toggle('dot', !!(S().me && st.reqs.length));
+    const box = $('#reqBox'); if (!box) return;
+    box.innerHTML = st.reqs.slice(0, 3).map(f => `<div class="friend req"><span class="av">${D.avatar(f.avatar)}</span><span><b>@${esc(f.username)}</b><br><span class="sm mu">vuole vedere dove vai</span></span><span class="row"><button type="button" class="btn sm" data-fa="${f.id}">Accetta</button><button type="button" class="ic" data-fd="${f.id}" aria-label="Rifiuta">${I.x}</button></span></div>`).join('');
+    box.onclick = async e => { const a = e.target.closest('[data-fa]'), d = e.target.closest('[data-fd]'); if (!a && !d) return; (a || d).disabled = true; await S().answerFriend((a || d).dataset.fa || (a || d).dataset.fd, !!a); if (a) D.toast('Siete amici: adesso vedete dove andate'); await loadReqs(); loadPeople(); };
+  }
+  /* Il database è arrivato dopo la prima schermata: si aggiorna quello che si vede, senza toccare il resto. */
+  function soft() {
+    if ($('#homeH')) { const x = $('.days').scrollLeft, ns = pickNight(); $('.days').innerHTML = daysIn(ns); $('.days').scrollLeft = x; homeTitle(); drawPick(); drawList(); }
+    else if ($('#mapPage')) { $('.days').innerHTML = daysIn(pickNight()); }
+    if (mapInst && mapInst.setPins) mapInst.setPins(pinsFor(st.night), homeOf());
+  }
+
+  function bigNight() {
+    const cur = nightOf(); if (cur.sp) return '';
+    const b = nights().filter(n => n.sp && n.n >= 10 && n.n > cur.n).sort((x, y) => y.n - x.n)[0];
+    return b ? `<button type="button" class="big-n" data-night="${b.k}"><b class="x">${esc(b.name)}</b><span>${b.n} serate in regione. Scegli la tua</span></button>` : '';
   }
   function drawPick() {
     const box = $('#pickBox'); if (!box) return;
     const recs = D.recommend(S().events, ctx(), st.night);
     if (!recs.length) {
-      const all = S().events.filter(e => e.night === st.night && !e.x).length;
-      box.innerHTML = `<div class="quiet"><h2 class="x" style="font-size:24px">${all ? 'Le hai scartate tutte' : st.night === D.tonight() ? 'Stasera è tranquilla' : 'Ancora niente in programma'}</h2><p class="mu" style="margin-top:8px">${all ? 'Guarda la lista qui sotto o prova un altro giorno.' : 'Non ci sono serate in questa data per ora. Prova un altro giorno: le serate nuove arrivano ogni giorno.'}</p>${all ? '<button class="btn gh sm" type="button" id="unNope">Rimetti le serate scartate</button>' : ''}</div>`;
+      const now = D.now(), all = S().events.filter(e => e.night === st.night && !e.x && e.end > now).length;
+      box.innerHTML = `<div class="quiet"><h2 class="x" style="font-size:24px">${all ? 'Le hai scartate tutte' : st.night === D.tonight() ? 'Stasera è tranquilla' : 'Ancora niente in programma'}</h2><p class="mu" style="margin-top:8px">${all ? 'Guarda la lista qui sotto o prova un altro giorno.' : 'Prova un altro giorno: le serate nuove arrivano da sole, due volte al giorno.'}</p>${all ? '<button class="btn gh sm" type="button" id="unNope">Rimetti le serate scartate</button>' : ''}</div>${bigNight()}`;
       const u = $('#unNope'); if (u) u.onclick = () => { for (const e of S().events) if (e.night === st.night) delete S().dismissed[e.id]; try { localStorage.setItem('dula-nope', JSON.stringify(S().dismissed)); } catch (x) {} drawPick(); };
       return;
     }
-    const [a, ...rest] = recs, e = a.e, v = S().venues[e.v], going = S().going.has(e.id);
-    box.innerHTML = `<article class="pick" id="pick" aria-label="Serata consigliata">
+    const [a, ...rest] = recs, e = a.e, v = S().venues[e.v], going = S().going.has(e.id), tags = D.ageTag(e) + (e.price ? `<span class="tag">${esc(D.shortPrice(e.price))}</span>` : '');
+    // Nelle sere con poco in programma la festa grande va in alto.
+    const big = bigNight(), few = nightOf().n < 5;
+    box.innerHTML = `${few ? big : ''}<article class="pick" id="pick" aria-label="Serata consigliata">
         <div class="art" data-ev="${e.id}" role="button" tabindex="0" aria-label="Apri ${esc(e.title)}">${D.poster(e)}<span class="when">${esc(D.startsIn(e))}</span></div>
         <div class="body"><h2 class="x">${esc(e.title)}</h2><p class="where">${esc(v.name)}, ${esc(v.town)}</p>
-          <div class="tags">${D.ageTag(e)}${e.price ? `<span class="tag">${esc(D.shortPrice(e.price))}</span>` : ''}</div>
+          ${tags ? `<div class="tags">${tags}</div>` : ''}
           ${a.why.length ? `<ul class="why" aria-label="Perché te la consigliamo">${a.why.map(w => `<li>${esc(w)}</li>`).join('')}</ul>` : '<div style="height:16px"></div>'}
-          <div class="acts"><button type="button" class="btn${going ? ' on' : ''}" data-going="${e.id}">${going ? 'Ci vai' : 'Ci vado'}</button><a class="btn gh" href="${D.mapsUrl(v)}" target="_blank" rel="noopener">Portami lì</a><button type="button" class="ic" data-nope="${e.id}" aria-label="Non fa per me, fammi vedere un'altra serata">${I.x}</button></div>
+          <div class="acts"><button type="button" class="btn${going ? ' on' : ''}" data-going="${e.id}">${going ? 'Ci vai' : 'Ci vado'}</button><button type="button" class="btn gh" data-share-ev="${e.id}">Invita</button><button type="button" class="ic" data-nope="${e.id}" aria-label="Non fa per me, fammi vedere un'altra serata">${I.x}</button></div>
         </div></article>
-      ${rest.length ? `<h3 class="x" style="margin:22px 0 2px;font-size:19px">Oppure</h3><div class="alts">${rest.map(r => { const w = S().venues[r.e.v]; return `<button type="button" class="alt" data-ev="${r.e.id}"><div class="art">${D.poster(r.e, 300, 120)}</div><span><b>${esc(r.e.title)}</b><span class="mu sm">${esc(w.name)}, ${r.e.timed ? r.e.t : 'orario da confermare'}</span></span></button>`; }).join('')}</div>` : ''}`;
+      ${rest.length ? `<h3 class="x" style="margin:22px 0 2px;font-size:19px">Oppure</h3><div class="alts">${rest.map(r => { const w = S().venues[r.e.v]; return `<button type="button" class="alt" data-ev="${r.e.id}"><div class="art">${D.poster(r.e, 300, 120)}</div><span><b>${esc(r.e.title)}</b><span class="mu sm">${esc(w.name)}, ${r.e.timed ? r.e.t : 'orario da confermare'}</span></span></button>`; }).join('')}</div>` : ''}${few ? '' : big}`;
   }
   function drawList() {
     const box = $('#listBox'); if (!box) return;
-    const me = S().me, q = D.norm(st.q), now = D.now(), lab = (nights().find(n => n[0] === st.night) || ['', ''])[1];
+    const me = who(), q = D.norm(st.q), now = D.now();
     let evs = q
       ? S().events.filter(e => e.night >= D.tonight() && (D.norm(e.title).includes(q) || D.norm(S().venues[e.v].name).includes(q) || D.norm(S().venues[e.v].town).includes(q)))
       : S().events.filter(e => e.night === st.night);
@@ -384,8 +475,8 @@
     if (['clu', 'liv', 'ape', 'pia'].includes(f)) evs = evs.filter(e => e.kind === f);
     if (f === 'free') evs = evs.filter(e => D.isFree(e.price));
     if (f === 'near') { evs = evs.filter(e => D.dist(S().venues[e.v], me, S().towns) <= (me.radius_km || 40)).sort((a, b) => D.dist(S().venues[a.v], me, S().towns) - D.dist(S().venues[b.v], me, S().towns)); }
-    $('#listH').textContent = q ? `Risultati per "${st.q.trim()}" (${evs.length})` : `Tutte le serate di ${lab.toLowerCase()} (${evs.length})`;
-    if (!evs.length) { box.innerHTML = `<p class="empty">${q ? 'Nessuna serata con questo nome nei prossimi mesi.' : 'Nessuna serata con questo filtro.'}</p>`; return; }
+    $('#listH').textContent = q ? `Risultati per "${st.q.trim()}" (${evs.length})` : evs.length ? `${evs.length} ${pl(evs.length, 'serata', 'serate')} ${nightOf().phrase}` : 'Tutte le serate';
+    if (!evs.length) { box.innerHTML = `<p class="empty">${q ? 'Nessuna serata con questo nome nei prossimi mesi.' : f === 'all' ? 'Nessuna serata in questa data per ora.' : 'Nessuna serata con questo filtro.'}</p>`; return; }
     if (q) {
       let html = '', last = '';
       for (const e of evs.slice(0, 120)) { if (e.night !== last) { last = e.night; html += `<p class="night-h">${esc(D.cap(D.nightLabel(e.night)))}</p>`; } html += evRow(e, { dist: f === 'near' }); }
@@ -395,14 +486,16 @@
 
   /* ================= serata ================= */
   async function openEvent(id, keep) {
-    const e = ev(id);
-    if (!e) { D.toast('Questa serata non c\'è più'); return; }
-    if (!keep) S().learn(e, 0.3);
+    let e = ev(id);
+    if (!e) { await S().up(); e = ev(id); }
+    if (!e) { D.toast('Questa serata è passata. Ecco le prossime.'); return; }
+    if (!keep) { S().learn(e, 0.3); once('vista-' + id, () => S().track('apre_serata')); }
     const v = S().venues[e.v], me = S().me, going = S().going.has(e.id), attr = getAttr(e.id), fr = S().friendsOn[e.id] || [];
     const now = D.now(), open = now >= new Date(+e.start - 3600e3) && now <= new Date(+e.end + 3600e3);
     const checked = S().checkins.some(c => c.eid === e.id);
     const ready = me && me.username;
-    const genres = e.g.filter(g => D.GENRES[g] && !D.KIND[g]);
+    const genres = e.g.filter(g => D.GENRES[g] && !D.KIND[g]), n = S().counts[e.id] || 0;
+    const from = st.from && st.from.id === e.id && !(me && me.username === st.from.u) ? st.from.u : null;
     openSheet(`<div data-evsheet="${e.id}"><div class="art">${D.poster(e, 480, 220)}<span class="when" style="position:absolute;left:16px;bottom:16px;background:rgba(31,8,23,.82);padding:7px 12px;border-radius:99px;font-weight:700;font-size:14px">${esc(e.x ? 'Annullata' : D.startsIn(e))}</span></div>
       <div class="sheet-pad">
         <h2 class="x" id="sheetTitle">${esc(e.title)}</h2>
@@ -412,12 +505,14 @@
           <div>${I.clock}<span>${esc(D.cap(D.fmtDay(e.night)))}<br><span class="mu">${e.timed ? e.t + ' - ' + D.fmtTime(e.end) : 'Orario da confermare'}</span></span></div>
           <div>${I.pin}<span>${esc(v.name)}${v.addr ? ', ' + esc(v.addr) : ''}<br><span class="mu">${esc(v.town)}${me && me.home_town ? ', ' + D.dist(v, me, S().towns) + ' km da ' + esc(me.home_town) : ''}</span></span></div>
           ${e.price ? `<div>${I.euro}<span>${esc(e.price)}</span></div>` : ''}
+          ${!e.age && e.kind === 'clu' && !e.x ? `<div>${I.info}<span class="mu">Età minima non indicata: chiedi al locale.</span></div>` : ''}
           ${e.note ? `<div>${I.info}<span>${esc(e.note)}</span></div>` : ''}
         </div>
+        ${from ? `<p class="invite">@${esc(from)} ti ha mandato questa serata. ${going ? 'Ci vai.' : 'Ci vai?'}</p>` : ''}
         ${attr && !going ? `<p class="invite">Link di @${esc(attr)}: premi Ci vado e finisci nella sua lista.</p>` : ''}
         ${!e.x ? `<div class="acts3" style="margin-top:14px"><button type="button" class="btn${going ? ' on' : ''}" data-going="${e.id}">${going ? 'Ci vai' : 'Ci vado'}</button><a class="btn gh" href="${D.mapsUrl(v)}" target="_blank" rel="noopener">Portami lì</a><button type="button" class="btn gh" data-share-ev="${e.id}">Condividi</button></div>` : ''}
         ${ready && open && !e.x ? `<div class="box"><h3>${checked ? 'Check-in fatto' : 'Sei qui?'}</h3>${checked ? '<p class="sm mu">Questa serata conta per la classifica del mese.</p>' : `<p class="sm mu">Il check-in conta per la classifica del mese. Usiamo la posizione solo per vedere che sei al locale, poi la buttiamo.${S().mode === 'demo' ? ' Nella prova funziona ovunque.' : ''}</p><p class="err"></p><button type="button" class="btn wide" data-checkin="${e.id}">Fai check-in</button>`}</div>` : ''}
-        ${ready ? `<div class="box"><h3>Amici che ci vanno</h3>${fr.length ? `<p>${fr.map(esc).join(', ')}</p>` : '<p class="sm mu">Ancora nessuno. Mandagli la serata o aggiungi amici dal tuo profilo.</p>'}</div>` : ''}
+        ${ready ? `<div class="box"><h3>${n ? `Ci vanno in ${n}` : 'Amici che ci vanno'}</h3>${fr.length ? `<p>${n ? 'Tra gli amici: ' : ''}${fr.map(esc).join(', ')}</p>` : `<p class="sm mu">${n ? 'Nessuno dei tuoi amici, per ora.' : 'Ancora nessuno.'} Mandala a qualcuno e vedi chi ci sta.</p>`}</div>` : n ? `<div class="box"><h3>Ci vanno in ${n}</h3><p class="sm mu">Con uno username vedi se c'è qualcuno che conosci.</p></div>` : ''}
         ${e.kind === 'clu' && !e.x ? `<div class="box" id="offBox"><h3>Entra in lista con un PR</h3>${SPIN}</div>` : ''}
         <p class="xs fa" style="margin-top:18px">Orari e prezzi possono cambiare. <button type="button" class="lk" data-report="errore" data-eid="${e.id}">Segnala un errore</button></p>
       </div></div>`, null, keep);
@@ -433,14 +528,39 @@
     }
   }
   async function toggleGoing(id, btn) {
-    const me = S().me;
-    if (!me) return openAuth('choose', 'Entra per segnarti alle serate e vedere chi ci va.');
+    const on = !S().going.has(id), pr = on ? getAttr(id) : null;
+    if (!S().me) return askJoin(id, pr);
     if (closed()) return D.toast(LOCKED);
-    const e = ev(id), on = !S().going.has(id), pr = on ? getAttr(id) : null;
     if (btn) btn.disabled = true;
-    await S().setGoing(id, on, pr);
-    if (on) { S().learn(e, 1.5); D.toast(pr ? `Ci vai, nella lista di @${pr}` : 'Ci vai. I tuoi amici lo vedono.'); } else D.toast('Tolta dalle tue serate');
-    refresh(id);
+    await setGoing(id, on, pr);
+    if (btn && btn.isConnected) btn.disabled = false;
+  }
+  /* Chi non ha ancora lo username lo sceglie qui, e la serata resta sua. */
+  function askJoin(id, pr) {
+    const e = ev(id); S().track('prova_ci_vado');
+    openAuth('choose', pr ? `Scegli uno username ed entri nella lista di @${pr}.` : `Con uno username segni che ci vai${e ? ': ' + e.title : ''}. Niente email, niente password.`, 'Ci vado');
+    st.pending = { id, pr };
+  }
+  async function setGoing(id, on, pr) {
+    const e = ev(id), r = await S().setGoing(id, on, pr);
+    if (r && r.error) return D.toast(r.error);
+    if (!on) { D.toast('Tolta dalle tue serate'); return refresh(id); }
+    S().learn(e, 1.5); S().track('ci_vado'); refresh(id); bring(e, pr);
+  }
+  /* Il momento buono per invitare è adesso: hai appena detto che ci vai. */
+  function bring(e, pr) {
+    const v = S().venues[e.v], url = evLink(e.id), day = D.nightLabel(e.night);
+    const txt = `Ci vado: ${e.title}, ${day}${e.timed ? ' alle ' + e.t : ''} a ${v.name}, ${v.town}. Vieni? ${url}`;
+    openSheet(`<div class="sheet-pad"><h2 class="x" id="sheetTitle">Ci vai. Chi porti?</h2>
+      <p class="mu" style="margin:8px 0 18px">${esc(e.title)}, ${esc(day)} a ${esc(v.name)}.${pr ? ` Sei nella lista di @${esc(pr)}.` : ''}</p>
+      <a class="btn wide" href="${esc(wa(txt))}" target="_blank" rel="noopener" data-sent>Mandala su WhatsApp</a>
+      <button type="button" class="btn gh wide" id="brStory" style="margin-top:10px">Mettila in storia</button>
+      <button type="button" class="btn gh wide" id="brCopy" style="margin-top:10px">Copia il link</button>
+      <p class="sm mu" style="margin-top:16px">Chi apre il link vede subito la serata e, se entra, ti manda la richiesta di amicizia.</p></div>`, root => {
+      $('[data-sent]', root).onclick = () => { bumpShares(); S().track('condivide'); };
+      $('#brStory', root).onclick = () => shareEvent(e.id);
+      $('#brCopy', root).onclick = () => { S().track('condivide'); copy(url, 'Link copiato'); };
+    });
   }
   function refresh(id) {
     if ($('#pickBox')) { drawPick(); drawList(); }
@@ -448,12 +568,10 @@
     if (location.hash === '#/tu' && $('#sheet').hidden) viewMe();
   }
   async function pickPr(handle, eid) {
-    if (!S().me) return openAuth('choose', 'Entra per finire nella lista del PR.');
-    if (closed()) return D.toast(LOCKED);
     setAttr(handle, eid);
-    await S().setGoing(eid, true, handle);
-    D.toast(`Sei nella lista di @${handle}`);
-    refresh(eid);
+    if (!S().me) return askJoin(eid, handle);
+    if (closed()) return D.toast(LOCKED);
+    await setGoing(eid, true, handle);
   }
   async function doCheckin(id, btn) {
     if (closed()) return D.toast(LOCKED);
@@ -464,12 +582,14 @@
     const p = btn.parentElement.querySelector('.err'); if (p) p.textContent = r;
   }
   function shareEvent(id) {
-    const e = ev(id), v = S().venues[e.v], me = S().me || { display_name: 'Io', avatar: D.randomAvatar('ospite') };
-    const txt = `${D.cap(D.nightLabel(e.night))}: ${e.title} a ${v.name}, ${v.town}. Ci sei? ${link('#/e/' + e.id)}`;
-    shareSheet('Condividi la serata', () => D.share.eventCard(e, v, me), 'dula-' + e.id, txt);
-    const extra = document.createElement('button'); extra.className = 'btn gh wide'; extra.style.marginTop = '10px'; extra.textContent = 'Copia il link';
-    extra.onclick = () => copy(link('#/e/' + e.id), 'Link copiato');
-    $('#shGo').after(extra);
+    const e = ev(id), v = S().venues[e.v], me = S().me, url = evLink(e.id);
+    const txt = `${D.cap(D.nightLabel(e.night))}${e.timed ? ' alle ' + e.t : ''}: ${e.title} a ${v.name}, ${v.town}. Ci vieni? ${url}`;
+    shareSheet('Manda la serata', () => D.share.eventCard(e, v, me && me.username ? me : null), 'dula-' + e.id, txt);
+    const go = $('#shGo'), more = document.createElement('div'); more.className = 'two'; go.textContent = 'Mettila in storia';
+    more.innerHTML = `<a class="btn gh" href="${esc(wa(txt))}" target="_blank" rel="noopener">WhatsApp</a><button type="button" class="btn gh">Copia il link</button>`;
+    more.firstChild.onclick = () => { bumpShares(); S().track('condivide'); };
+    more.lastChild.onclick = () => { S().track('condivide'); copy(url, 'Link copiato'); };
+    go.after(more);
   }
   async function copy(text, msg) { try { await navigator.clipboard.writeText(text); D.toast(msg || 'Copiato'); } catch (e) { prompt('Copia il link', text); } }
 
@@ -488,13 +608,12 @@
 
   /* ================= mappa ================= */
   function viewMap() {
-    const ns = nights();
-    if (!st.night || !ns.some(n => n[0] === st.night)) st.night = ns[0][0];
-    main.innerHTML = `<div class="map-page" id="mapPage"><h1 class="x" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Mappa delle serate</h1><div id="bigMap" style="position:absolute;inset:0"></div><div class="map-head"><div class="seg" role="group" aria-label="Quale sera" id="mapSeg">${ns.map(([k, l]) => `<button type="button" data-night="${k}" aria-pressed="${k === st.night}">${esc(l)}</button>`).join('')}</div></div></div>`;
+    const ns = pickNight();
+    main.innerHTML = `<div class="map-page" id="mapPage"><h1 class="x" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Mappa delle serate</h1><div id="bigMap" style="position:absolute;inset:0"></div><div class="map-head"><div class="days" role="group" aria-label="Quale sera" id="mapSeg">${daysIn(ns)}</div></div></div>`;
     const top = $('#top').getBoundingClientRect().bottom; $('#mapPage').style.top = Math.max(0, top) + 'px';
     mapInst = D.Map($('#bigMap'), { geo: S().geo, towns: S().towns, onPin: id => openEvent(id) });
     mapInst.setPins(pinsFor(st.night), homeOf());
-    $('#mapSeg').onclick = e => { const b = e.target.closest('button'); if (!b) return; st.night = b.dataset.night; $$('#mapSeg button').forEach(x => x.setAttribute('aria-pressed', x === b)); mapInst.setPins(pinsFor(st.night), homeOf()); };
+    const on = $('.days [aria-pressed="true"]'), bx = $('.days'); if (on) bx.scrollLeft = on.offsetLeft - (bx.clientWidth - on.offsetWidth) / 2;
   }
 
   /* ================= classifiche ================= */
@@ -515,19 +634,19 @@
     if (b === 'users') {
       const rows = await S().boardUsers(mk, st.fr); if (!$('#boardBox') || st.board !== 'users') return;
       const mine = rows.find(r => r.me);
-      box.innerHTML = `<div class="row" style="margin-top:16px"><div class="seg" role="group" aria-label="Chi vedere" id="frSeg" style="flex:none"><button type="button" data-fr="0" aria-pressed="${!st.fr}">Tutti</button><button type="button" data-fr="1" aria-pressed="${st.fr}">Amici</button></div></div>
-        ${rows.length >= 1 && rows[0].nights > 0 ? podium(rows, r => r.nights) : '<p class="empty">Ancora nessun check-in questo mese. Il primo che lo fa è in testa.</p>'}
+      box.innerHTML = `${me ? `<div class="row" style="margin-top:16px"><div class="seg" role="group" aria-label="Chi vedere" id="frSeg" style="flex:none"><button type="button" data-fr="0" aria-pressed="${!st.fr}">Tutti</button><button type="button" data-fr="1" aria-pressed="${st.fr}">Amici</button></div></div>` : ''}
+        ${rows.length >= 1 && rows[0].nights > 0 ? podium(rows, r => r.nights) : `<div class="free-n"><b class="x">N.1</b><p>È libero. ${st.fr ? 'Tra i tuoi amici basta un check-in per prenderlo.' : `Basta un check-in per essere in testa a ${D.monthName(mk)}.`}</p><a class="btn sm dark" href="#/">Scegli una serata</a></div>`}
         <div>${rows.filter(r => r.nights > 0).slice(3, 50).map(r => `<div class="rank${r.me ? ' me' : ''}"><span class="p">${r.rank}</span><span class="av">${D.avatar(r.avatar)}</span><span><b>${esc(r.name)}${r.demo ? '<span class="demo-tag">di prova</span>' : ''}</b><span class="mu sm">@${esc(r.username || '')}</span></span><span class="s">${r.nights}<small>${pl(r.nights, 'serata', 'serate')}</small></span></div>`).join('')}</div>
-        <div class="rank me mine"><span class="p">${mine && mine.nights ? mine.rank : '-'}</span><span class="av">${D.avatar(me.avatar)}</span><span><b>${mine && mine.nights ? `Sei ${mine.rank}° con ${mine.nights} ${pl(mine.nights, 'serata', 'serate')}` : 'Non sei ancora in classifica'}</b><span class="mu sm">${mine && mine.nights ? 'Fai check-in alle prossime serate per salire' : 'Fai check-in a una serata per entrare'}</span></span>${mine && mine.nights ? '<button type="button" class="btn sm" id="shareRank">Condividi</button>' : '<a class="btn sm" href="#/">Serate</a>'}</div>
+        ${!me ? '<div class="row" style="margin-top:18px"><button type="button" class="btn wide" data-auth="choose">Entra in classifica</button></div>' : `<div class="rank me mine"><span class="p">${mine && mine.nights ? mine.rank : '-'}</span><span class="av">${D.avatar(me.avatar)}</span><span><b>${mine && mine.nights ? `Sei ${mine.rank}° con ${mine.nights} ${pl(mine.nights, 'serata', 'serate')}` : 'Non sei ancora in classifica'}</b><span class="mu sm">${mine && mine.nights ? 'Fai check-in alle prossime serate per salire' : 'Fai check-in a una serata per entrare'}</span></span>${mine && mine.nights ? '<button type="button" class="btn sm" id="shareRank">Condividi</button>' : '<a class="btn sm" href="#/">Serate</a>'}</div>`}
         <div class="box" style="margin-top:22px"><h3>Come si sale</h3><p class="sm mu">Conta una serata per ogni check-in fatto al locale, entro 300 metri e durante la serata. A pari serate vince chi ha girato più locali. Il 1° del mese prende il badge N.1, il 2° e il 3° il badge Podio.</p></div>`;
-      $('#frSeg').onclick = e => { const x = e.target.closest('button'); if (!x) return; st.fr = x.dataset.fr === '1'; drawBoard(); };
+      if (me) $('#frSeg').onclick = e => { const x = e.target.closest('button'); if (!x) return; st.fr = x.dataset.fr === '1'; drawBoard(); };
       const sh = $('#shareRank'); if (sh) sh.onclick = () => shareSheet('La tua posizione', () => D.share.userCard({ rank: mine.rank, month: mk, name: me.display_name || me.username, avatar: me.avatar, nights: mine.nights, venues: mine.venues }), 'dula-classifica', `Sono ${mine.rank}° nella classifica serate di ${D.monthName(mk)} su Dulà. ${link('#/')}`);
     } else {
       const rows = await S().boardPr(mk); if (!$('#boardBox') || st.board !== 'pr') return;
       const mine = rows.find(r => r.me), top = rows.filter(r => r.points > 0);
       box.innerHTML = `${top.length ? podium(top, r => r.points) : '<p class="empty">Nessun punto ancora questo mese.</p>'}
         <div>${top.slice(3, 50).map(r => `<div class="rank${r.me ? ' me' : ''}"><span class="p">${r.rank}</span><span class="av">${D.avatar(r.avatar)}</span><span><b>@${esc(r.handle)}${r.demo ? '<span class="demo-tag">di prova</span>' : ''}</b><span class="mu sm">${r.entrati} ${pl(r.entrati, 'entrato', 'entrati')}, ${r.liste} in lista${r.best != null ? ', da ' + (+r.best === 0 ? 'gratis' : r.best + ' €') : ''}</span></span><span class="s">${r.points}<small>punti</small></span></div>`).join('')}</div>
-        ${me.pr_handle ? `<div class="rank me mine"><span class="p">${mine ? mine.rank : '-'}</span><span class="av">${D.avatar(me.avatar)}</span><span><b>${mine && mine.points ? `Sei ${mine.rank}° con ${mine.points} punti` : 'Ancora 0 punti'}</b><span class="mu sm">@${esc(me.pr_handle)}</span></span><a class="btn sm" href="#/tu/pr">Area PR</a></div>`
+        ${me && me.pr_handle ? `<div class="rank me mine"><span class="p">${mine ? mine.rank : '-'}</span><span class="av">${D.avatar(me.avatar)}</span><span><b>${mine && mine.points ? `Sei ${mine.rank}° con ${mine.points} punti` : 'Ancora 0 punti'}</b><span class="mu sm">@${esc(me.pr_handle)}</span></span><a class="btn sm" href="#/tu/pr">Area PR</a></div>`
         : `<div class="prhead" style="margin-top:22px"><h3 class="x" style="font-size:24px">Fai il PR?</h3><p class="mu" style="margin:8px 0 14px">Crea il tuo link, metti i tuoi prezzi e scala la classifica. Il primo del mese prende il badge PR del mese e una grafica pronta da pubblicare.</p><button type="button" class="btn" style="background:var(--on-lime);color:var(--lime)" data-become-pr>Diventa PR</button></div>`}
         <div class="box" style="margin-top:22px"><h3>Come si fanno punti</h3><ul class="how"><li><b>+1</b><span class="sm">per ogni persona che apre il tuo link (una volta al giorno per serata)</span></li><li><b>+5</b><span class="sm">per ogni persona che dal tuo link preme Ci vado o ti sceglie come PR</span></li><li><b>+15</b><span class="sm">per ogni persona della tua lista che fa check-in al locale</span></li></ul><p class="sm mu" style="margin-top:12px">Il 1° del mese prende il badge PR del mese, il 2° e il 3° il badge Podio PR. Il prezzo più basso tra i primi 20 (con almeno un ingresso) prende il badge Miglior prezzo.</p></div>`;
     }
@@ -578,7 +697,7 @@
     $('#prEvs').onclick = async e => {
       const sv = e.target.closest('[data-save]'), cp = e.target.closest('[data-copy]');
       if (sv) { const id = sv.dataset.save, val = $(`[data-off="${id}"]`).value.trim(); await S().setOffer(id, val); if (val) offers[id] = val; else delete offers[id]; D.toast(val ? 'Prezzo salvato' : 'Prezzo tolto'); }
-      if (cp) copy(link(`#/p/${h}/${cp.dataset.copy}`), 'Link copiato: mettilo in bio o nelle storie');
+      if (cp) copy(prLink(h, cp.dataset.copy), 'Link copiato: mettilo in bio o nelle storie');
     };
     $('#prCopy').onclick = () => copy(link('#/pr/' + h), 'Link della tua pagina copiato');
     $('#prShare').onclick = async () => {
@@ -621,12 +740,12 @@
     const month = cs.filter(c => { const n = c.night || (ev(c.eid) || {}).night || ''; return n.slice(0, 7) === mk.slice(0, 7); }).length;
     const venues = new Set(cs.map(c => c.v || (ev(c.eid) || {}).v).filter(Boolean)).size;
     const next = [...S().going].map(ev).filter(e => e && e.end > D.now()).sort((a, b2) => a.start - b2.start);
-    const wy = wrappedYear(), y = wy || D.now().getFullYear();
+    const wy = wrappedYear(), y = wy || D.now().getFullYear(), done = cs.length || [...S().going].map(ev).some(e => e && e.start < D.now());
     main.innerHTML = `<div class="page">
       <div class="me-head full"><button type="button" class="me-fig" id="editAva" style="--bgc:${D.BGC[D.avaNorm(me.avatar).bg]}" aria-label="Modifica avatar">${D.avatarFull(me.avatar)}</button><div><h1 class="x" style="font-size:clamp(26px,6vw,34px)">${esc(me.display_name || '@' + me.username)}</h1><p class="mu" style="margin:4px 0 0">${me.display_name ? '@' + esc(me.username) : ''}${me.display_name && me.home_town ? ', ' : ''}${esc(me.home_town || '')}</p>${me.card_no ? `<p class="xs fa" style="margin:2px 0 0">Tessera N.${esc(me.card_no)}</p>` : ''}<div class="row wrap" style="gap:8px;margin-top:12px"><button type="button" class="btn sm" id="editAva2">Modifica avatar</button><button type="button" class="btn gh sm" id="editMe">Profilo</button></div></div></div>
-      ${me.anon && S().mode !== 'demo' && !document.documentElement.classList.contains('in-app') && !document.documentElement.classList.contains('no-google') ? `<div class="box"><h3>Non perdere il tuo account</h3><p class="sm mu">Sei entrato solo con lo username, quindi l'account resta su questo telefono. Collega Google e lo ritrovi anche su un altro.</p><button type="button" class="btn sm" id="linkG" style="margin-top:10px">Collega Google</button></div>` : ''}
+      ${me.anon && S().mode !== 'demo' && !document.documentElement.classList.contains('in-app') && !document.documentElement.classList.contains('no-google') ? `<div class="box"><h3>Non perdere il tuo account</h3><p class="sm mu">Usi solo lo username, quindi l'account resta su questo telefono. Collega Google e lo ritrovi anche su un altro.</p><button type="button" class="btn sm" id="linkG" style="margin-top:10px">Collega Google</button></div>` : ''}
       <div class="stats"><div><b>${cs.length}</b><span class="mu sm">${pl(cs.length, 'serata', 'serate')}</span></div><div><b>${venues}</b><span class="mu sm">${pl(venues, 'locale', 'locali')}</span></div><div><b>${month}</b><span class="mu sm">a ${D.monthName(mk)}</span></div></div>
-      <button type="button" class="wcard" data-href="#/wrapped"><b class="x" style="font-size:24px;display:block">Il tuo ${y} in Dulà</b><span style="display:block;margin-top:6px;max-width:24ch">${wy ? 'Il tuo Wrapped è pronto. Guardalo e mettilo in storia.' : 'Arriva il 1° dicembre: le tue serate dell\'anno, da condividere.'}</span><span class="yr" aria-hidden="true">${y}</span></button>
+      <button type="button" class="wcard" data-href="#/wrapped"><b class="x" style="font-size:24px;display:block">Il tuo ${y} in Dulà</b><span style="display:block;margin-top:6px;max-width:24ch">${!done ? 'Si riempie con le tue serate. Tocca per vedere un esempio.' : wy ? 'Il tuo Wrapped è pronto. Guardalo e mettilo in storia.' : 'Arriva il 1° dicembre: le tue serate dell\'anno, da condividere.'}</span><span class="yr" aria-hidden="true">${y}</span></button>
       <section class="sec"><h2 class="x" style="font-size:24px;margin-bottom:6px">Le tue prossime serate</h2>${next.length ? `<div class="list">${next.map(e => evRow(e, { day: true })).join('')}</div>` : '<p class="mu">Nessuna per ora. Premi Ci vado su una serata e la ritrovi qui.</p>'}</section>
       <section class="sec"><h2 class="x" style="font-size:24px;margin-bottom:10px">Amici</h2>
         <form id="addF" class="search"><input name="u" placeholder="Username di un amico" aria-label="Username di un amico" autocapitalize="off" spellcheck="false"><button class="btn sm">Aggiungi</button></form><p class="err" id="addErr" role="alert"></p>
@@ -635,14 +754,15 @@
         ? `<a class="prhead" href="#/tu/pr" style="display:block;text-decoration:none"><p class="mu" style="margin:0">Area PR</p><b class="x" style="font-size:28px;display:block">@${esc(me.pr_handle)}</b><span class="sm">I tuoi link, i tuoi prezzi, la tua lista e la classifica</span></a>`
         : `<div class="box"><h3>Fai il PR?</h3><p class="sm mu">Crea il tuo link, metti i tuoi prezzi e gareggia nella classifica PR del mese.</p><button type="button" class="btn sm" data-become-pr style="margin-top:10px">Diventa PR</button></div>`}</section>
       <section class="sec"><h2 class="x" style="font-size:24px;margin-bottom:12px">Badge</h2><div class="badges" id="badgeBox">${badgeGrid(b, [])}</div></section>
-      <section class="sec"><h2 class="x" style="font-size:24px;margin-bottom:12px">Altro</h2><div class="row wrap"><button type="button" class="btn gh sm" data-report="serata">Segnala una serata</button><a class="btn gh sm" href="#/privacy">Privacy</a>${S().admin || S().mode === 'demo' ? '<a class="btn gh sm" href="#/admin">Pagina admin</a>' : ''}<button type="button" class="btn gh sm" id="out">Esci</button></div><p style="margin-top:22px"><button type="button" class="lk" id="del">Elimina il mio account</button></p></section>
+      <section class="sec"><h2 class="x" style="font-size:24px;margin-bottom:12px">Altro</h2><div class="row wrap">${st.install ? '<button type="button" class="btn sm" id="inst">Metti Dulà sulla schermata Home</button>' : ''}<button type="button" class="btn gh sm" data-report="serata">Segnala una serata</button><a class="btn gh sm" href="#/privacy">Privacy</a>${S().admin || S().mode === 'demo' ? '<a class="btn gh sm" href="#/admin">Pagina admin</a>' : ''}<button type="button" class="btn gh sm" id="out">Esci</button></div><p style="margin-top:22px"><button type="button" class="lk" id="del">Elimina il mio account</button></p></section>
     </div>`;
     $('#editMe').onclick = openProfile;
     $('#editAva').onclick = $('#editAva2').onclick = () => openAvatar();
+    const ins = $('#inst'); if (ins) ins.onclick = async () => { const p = st.install; st.install = null; ins.remove(); try { await p.prompt(); } catch (e) {} };
     const lg = $('#linkG'); if (lg) lg.onclick = async () => { lg.disabled = true; const r = await S().linkGoogle(); lg.disabled = false; if (r.error) D.toast(r.error); };
     $('#out').onclick = async () => { if (await leave()) { location.hash = '#/'; route(); } };
     $('#del').onclick = async () => { if (!confirm('Eliminare il tuo account e tutti i tuoi dati? Non si può annullare.')) return; await S().deleteMe(); location.hash = '#/'; route(); D.toast('Account eliminato'); };
-    $('#invite').onclick = async () => { const txt = `Guarda le serate di stasera su Dulà e aggiungimi: @${me.username} ${inviteLink(me)}`; try { if (navigator.share) { await navigator.share({ text: txt }); return; } } catch (e) { return; } copy(txt, 'Invito copiato'); };
+    $('#invite').onclick = async () => { const txt = `Su Dulà ci sono tutte le serate del Friuli Venezia Giulia. Io sono @${me.username}, entra da qui: ${inviteLink(me)}`; S().track('condivide'); try { if (navigator.share) { await navigator.share({ text: txt }); return; } } catch (e) { return; } copy(txt, 'Invito copiato'); };
     $('#addF').onsubmit = async e => { e.preventDefault(); const u = e.target.u.value.trim(); if (!u) return; const r = await S().addFriend(u); if (r !== 'ok') { $('#addErr').textContent = r; return; } $('#addErr').textContent = ''; e.target.u.value = ''; D.toast('Richiesta inviata'); drawFriends(); };
     drawFriends();
     S().badges().then(list => { const bb = $('#badgeBox'); if (bb) bb.innerHTML = badgeGrid(b, list); });
@@ -661,7 +781,7 @@
   }
   async function leave() {
     const me = S().me;
-    if (me && me.anon && !confirm('Sei entrato solo con lo username: se esci non potrai più rientrare come @' + me.username + '. Uscire lo stesso?')) return false;
+    if (me && me.anon && !confirm('Il tuo account è legato solo a questo telefono: se esci non potrai più rientrare come @' + me.username + '. Uscire lo stesso?')) return false;
     await S().signOut(); return true;
   }
   function openProfile() {
@@ -790,8 +910,8 @@
       const bars = `<div class="wr-bars">${sl.map((_, j) => `<i class="${j < i ? 'done' : j === i ? 'now' : ''}"><b></b></i>`).join('')}</div>`;
       const close = `<button type="button" class="ic wr-close" aria-label="Chiudi il Wrapped" style="background:rgba(0,0,0,.25);color:inherit">${I.x}</button>`;
       if (s.last) {
-        stage.innerHTML = bars + close + `<div class="wr-slide" style="justify-content:flex-start;padding-top:70px"><p class="k">${w.sample ? 'Esempio' : 'Il tuo ' + w.year}</p><div id="wrPrev">${SPIN}</div></div><div class="wr-share"><button type="button" class="btn wide" id="wrGo" disabled>Condividi il tuo Wrapped</button><button type="button" class="btn gh wide" id="wrAgain" style="margin-top:8px;color:#fff0f5">Rivedi dall'inizio</button></div>`;
-        D.share.wrappedCard(w, me).then(c => { const p = $('#wrPrev'); if (!p) return; p.innerHTML = D.share.preview(c).replace('max-width:260px', 'max-width:min(250px,52vh)'); const g = $('#wrGo'); g.disabled = false; g.onclick = async () => { const r = await D.share.send(c, 'dula-wrapped-' + w.year, `Il mio ${w.year} in Dulà: ${w.nights} serate. Tu? ${link('#/')}`); if (r !== 'cancel') bumpShares(); if (r === 'download') D.toast('Immagine scaricata'); }; });
+        stage.innerHTML = bars + close + `<div class="wr-slide" style="justify-content:flex-start;padding-top:70px"><p class="k">${w.sample ? 'Esempio' : 'Il tuo ' + w.year}</p><div id="wrPrev">${SPIN}</div></div><div class="wr-share">${w.sample ? '<a class="btn wide" id="wrGo" href="#/">Scegli la prima serata</a>' : '<button type="button" class="btn wide" id="wrGo" disabled>Condividi il tuo Wrapped</button>'}<button type="button" class="btn gh wide" id="wrAgain" style="margin-top:8px;color:#fff0f5">Rivedi dall'inizio</button></div>`;
+        D.share.wrappedCard(w, me).then(c => { const p = $('#wrPrev'); if (!p) return; p.innerHTML = D.share.preview(c).replace('max-width:260px', 'max-width:min(250px,52vh)'); if (w.sample) return; const g = $('#wrGo'); g.disabled = false; g.onclick = async () => { const r = await D.share.send(c, 'dula-wrapped-' + w.year, `Il mio ${w.year} in Dulà: ${w.nights} serate. Tu? ${link('#/')}`); if (r !== 'cancel') bumpShares(); if (r === 'download') D.toast('Immagine scaricata'); }; });
         $('#wrAgain').onclick = () => show(0);
       } else {
         stage.innerHTML = bars + close + `<div class="wr-nav"><button type="button" aria-label="Indietro"></button><button type="button" aria-label="Avanti"></button></div><div class="wr-slide" style="pointer-events:none"><p class="k">${esc(s.k)}</p><div class="v${s.m ? ' m' : ''}">${esc(s.v)}</div>${s.d ? `<p class="d">${esc(s.d)}</p>` : ''}${s.extra || ''}</div>`;
@@ -815,7 +935,7 @@
       return;
     }
     const draw = async () => {
-      let s, mem = null; try { [s, mem] = await Promise.all([S().adminStats(), S().adminMembers().catch(() => null)]); } catch (e) { main.innerHTML = `<div class="page"><h1 class="x">Admin</h1><p class="err">Non riesco a leggere i dati: ${esc(e.message || e)}</p></div>`; return; }
+      let s, mem = null, passi = null; try { [s, mem, passi] = await Promise.all([S().adminStats(), S().adminMembers().catch(() => null), S().adminPassi().catch(() => null)]); } catch (e) { main.innerHTML = `<div class="page"><h1 class="x">Admin</h1><p class="err">Non riesco a leggere i dati: ${esc(e.message || e)}</p></div>`; return; }
       if (location.hash !== '#/admin') return;
       const keepScroll = $('#memBox') ? $('#memBox').scrollTop : 0;
       const days = s.days || [], mxU = Math.max(1, ...days.map(d => d.users)), mxV = Math.max(1, ...days.map(d => d.visits));
@@ -824,6 +944,7 @@
         <p class="mu" style="margin:6px 0 18px">${s.demo ? 'Versione di prova: qui vedi solo questo dispositivo. Con il database collegato vedi tutti.' : 'Si aggiorna da solo ogni 30 secondi.'}</p>
         ${gateBox(s, kp)}
         <div class="kpis">${kp(s.online, 'online adesso', 1)}${kp(s.online_users, 'di cui con account', 1)}${kp(s.visitors_today, 'visitatori oggi')}${kp(s.users, 'iscritti in totale')}${kp(s.users_today, 'nuovi iscritti oggi')}${kp(s.users_7d, 'nuovi in 7 giorni')}${kp(s.active_today, 'attivi oggi')}${kp(s.prs, 'PR')}${kp(s.checkins_month, 'check-in del mese')}${kp(s.events_upcoming, 'serate in arrivo')}</div>
+        ${stepsBox(passi)}
         ${membersBox(mem)}
         ${days.length ? `<section class="sec"><h2 class="x" style="font-size:22px">Ultimi 30 giorni</h2><p class="sm mu">In lime i nuovi iscritti, in viola i visitatori.</p><div class="chart" aria-hidden="true">${days.map(d => `<i class="v" style="height:${d.visits / mxV * 100}%" title="${d.d}: ${d.visits} visitatori"></i><i style="height:${d.users / mxU * 100}%" title="${d.d}: ${d.users} iscritti"></i>`).join('')}</div></section>` : ''}
         <section class="sec"><h2 class="x" style="font-size:22px;margin-bottom:8px">Serate più scelte</h2>${(s.top_events || []).length ? `<table class="tbl"><tr><th>Serata</th><th>Locale</th><th>Quando</th><th>Ci vanno</th></tr>${s.top_events.map(t => `<tr><td>${esc(t.title)}</td><td>${esc(t.venue)}</td><td>${esc(D.fmtShort(t.night))}</td><td>${t.n}</td></tr>`).join('')}</table>` : '<p class="mu">Ancora nessuno.</p>'}</section>
@@ -836,6 +957,14 @@
     main.innerHTML = `<div class="page">${SPIN}</div>`;
     await draw();
     timers.push(setInterval(() => { const a = document.activeElement; if (!document.hidden && location.hash === '#/admin' && !(a && a.closest && a.closest('.gate'))) draw(); }, 30000));
+  }
+  /* Dove si fermano le persone: da dove arrivano e cosa fanno, solo numeri. */
+  function stepsBox(p) {
+    if (!p) return '';
+    const rows = (t, list) => `<table class="tbl"><tr><th>${t}</th><th>Oggi</th><th>7 giorni</th></tr>${list.map(([k, l]) => `<tr><td>${l}</td><td>${+(p[k] || {}).oggi || 0}</td><td>${+(p[k] || {}).sette || 0}</td></tr>`).join('')}</table>`;
+    return `<section class="sec"><h2 class="x" style="font-size:22px;margin-bottom:4px">Cosa fa chi arriva</h2><p class="sm mu" style="margin-bottom:10px">Se tanti arrivano e pochi aprono una serata, il problema è la prima schermata. Se tanti premono Ci vado e pochi condividono, manca la spinta a portare gli amici.</p>
+      ${rows('Passo', [['apre_serata', 'Apre una serata'], ['prova_ci_vado', 'Preme Ci vado senza account'], ['entra', 'Sceglie lo username'], ['ci_vado', 'Segna Ci vado'], ['condivide', 'Manda una serata o un invito']])}
+      <div style="height:14px"></div>${rows('Da dove arriva', [['da_instagram', 'Instagram'], ['da_tiktok', 'TikTok'], ['da_google', 'Google'], ['da_amico', 'Link di un amico o di un PR'], ['da_altro', 'Altro o link diretto']])}</section>`;
   }
   function membersBox(m) {
     const head = n => `<h2 class="x" style="font-size:22px;margin-bottom:4px">Chi si è iscritto${n ? ` <span class="mu" style="font-size:16px">(${n})</span>` : ''}</h2>`;
@@ -877,9 +1006,9 @@
       <h2 class="x" style="font-size:20px;margin:22px 0 8px">La posizione</h2>
       <p class="mu">La chiediamo solo quando premi Fai check-in, per controllare che sei vicino al locale. Non la salviamo.</p>
       <h2 class="x" style="font-size:20px;margin:22px 0 8px">Chi vede cosa</h2>
-      <p class="mu">Le serate dove vai le vedono solo i tuoi amici su Dulà. Nelle classifiche compaiono nome, username e avatar. Se scegli un PR, quel PR vede il tuo nome nella sua lista. Chi gestisce Dulà vede email e username degli iscritti, solo per l'assistenza. Se entri solo con lo username non ci dai nessuna email: l'account resta sul telefono da cui sei entrato.</p>
+      <p class="mu">Le serate dove vai le vedono solo i tuoi amici su Dulà. Gli altri vedono al massimo un numero, e solo da tre persone in su. Nelle classifiche compaiono nome, username e avatar. Se scegli un PR, quel PR vede il tuo nome nella sua lista. Chi gestisce Dulà vede email e username degli iscritti, solo per l'assistenza. Se entri solo con lo username non ci dai nessuna email: l'account resta sul telefono da cui sei entrato.</p>
       <h2 class="x" style="font-size:20px;margin:22px 0 8px">Niente pubblicità e niente tracciamento</h2>
-      <p class="mu">Non vendiamo i tuoi dati e non usiamo cookie pubblicitari. Il sito salva sul tuo dispositivo solo quello che serve a funzionare. Il carattere arriva da Google Fonts e una libreria da jsDelivr.</p>
+      <p class="mu">Non vendiamo i tuoi dati e non usiamo cookie pubblicitari. Contiamo quante volte si apre una serata, si preme Ci vado o si condivide, senza segnare chi l'ha fatto. Il sito salva sul tuo dispositivo solo quello che serve a funzionare. Il carattere arriva da Google Fonts e una libreria da jsDelivr.</p>
       <h2 class="x" style="font-size:20px;margin:22px 0 8px">Cancellare tutto</h2>
       <p class="mu">Dal profilo, Elimina il mio account cancella subito l'account e tutti i dati collegati.</p>
       <h2 class="x" style="font-size:20px;margin:22px 0 8px">Età</h2>
@@ -889,8 +1018,10 @@
 
   /* ================= clic ovunque ================= */
   document.addEventListener('click', e => {
-    const t = e.target.closest('[data-prev],[data-ev],[data-auth],[data-google],[data-going],[data-nope],[data-report],[data-share-ev],[data-checkin],[data-pick-pr],[data-become-pr],[data-href],#enterBtn');
+    const t = e.target.closest('[data-prev],[data-ev],[data-auth],[data-google],[data-going],[data-nope],[data-report],[data-share-ev],[data-checkin],[data-pick-pr],[data-become-pr],[data-href],[data-night],[data-nav-key=tu],#enterBtn');
     if (!t) return;
+    if (t.dataset.navKey) { if (!S().me && !closed()) { e.preventDefault(); openAuth('choose'); } return; }
+    if (t.dataset.night) { const big = t.classList.contains('big-n'); setNight(t.dataset.night); if (big) window.scrollTo({ top: 0, behavior: D.RM ? 'auto' : 'smooth' }); return; }
     if (t.id === 'enterBtn' || t.hasAttribute('data-auth')) return openAuth(t.dataset.auth || 'choose');
     if (t.hasAttribute('data-google')) return google(t);
     if (t.dataset.prev) { setAttr(t.dataset.prev, t.dataset.ev); S().prClick(t.dataset.prev, t.dataset.ev); return openEvent(t.dataset.ev); }
@@ -923,17 +1054,38 @@
   $('#sheet').addEventListener('click', e => { if (e.target.closest('[data-close]')) closeSheet(); });
 
   /* ================= avvio ================= */
+  /* Da dove arriva la persona: link di una serata, di una festa, di un amico o di un PR. */
+  function arrive() {
+    const q = new URLSearchParams(location.search), p = location.pathname, clean = v => String(v || '').toLowerCase().replace(/[^a-z0-9._]/g, '').slice(0, 20);
+    if (q.has('code') || q.has('error') || q.has('error_description')) return {};
+    const m = p.match(/\/s\/([\w-]+)\/?$/), sl = !m && p.match(/\/([a-z-]+)\/?$/), da = clean(q.get('da')), pr = clean(q.get('pr'));
+    if (da) { setInvite(da); st.from = { u: da, id: m && m[1] }; }
+    if (m && pr) setAttr(pr, m[1]);
+    if (sl) st.night = D.slugNight(sl[1]);
+    if (m || sl || da || pr) history.replaceState(null, '', link(m ? '#/e/' + m[1] : location.hash || '#/'));
+    return { friend: !!(da || pr), pr: m && pr ? [pr, m[1]] : null };
+  }
+  const source = friend => { const s = navigator.userAgent + ' ' + document.referrer; return friend ? 'da_amico' : /instagram/i.test(s) ? 'da_instagram' : /tiktok|musical_ly|bytedance/i.test(s) ? 'da_tiktok' : /\/\/(www\.)?google\./i.test(document.referrer) ? 'da_google' : 'da_altro'; };
+  const sig = () => { const s = S(); return [s.me && s.me.id, s.me && s.me.username, s.admin, s.isOpen()].join('|'); };
   async function boot() {
-    main.innerHTML = SPIN;
-    try { await S().init(); }
-    catch (err) { console.warn('Dulà: database non raggiungibile', err); D.store = D.Demo; await D.store.init(); D.toast('Database non raggiungibile: versione di prova'); }
+    const a = arrive();
+    await S().init();
     $('#demo').hidden = S().mode !== 'demo';
     window.addEventListener('hashchange', route);
-    window.addEventListener('dula:auth', () => { S().ping(); route(); });
+    window.addEventListener('dula:auth', () => { S().ping(); route(); loadReqs(); });
     window.addEventListener('dula:recovery', openNewPw);
-    S().ping(); setInterval(() => { if (!document.hidden) S().ping(); }, 60000);
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) S().ping(); });
+    window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); st.install = e; });
+    if (S().waiting()) { main.innerHTML = SPIN; await Promise.race([S().up(), new Promise(r => setTimeout(r, 9000))]); }
+    const before = sig();
     route();
+    const ok = await S().up();
+    if (!ok) { D.toast('Senza rete: vedi le serate salvate, il resto torna appena ti colleghi.'); return; }
+    if (sig() !== before) route(); else soft();
+    if (a.pr) S().prClick(a.pr[0], a.pr[1]);
+    once('arrivo', () => S().track(source(a.friend)));
+    S().ping(); loadReqs();
+    setInterval(() => { if (!document.hidden) S().ping(); }, 60000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) S().ping(); });
   }
   boot();
 })();
