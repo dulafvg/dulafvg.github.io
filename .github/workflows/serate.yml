@@ -33,13 +33,20 @@ jobs:
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
         run: python scraper/trova_serate.py
 
+      # Una pagina per ogni serata, con la sua anteprima quando la mandi su WhatsApp o Instagram.
+      # Se qualcosa va storto restano le pagine di prima e il resto del giro continua.
+      - name: Prepara le pagine da condividere
+        continue-on-error: true
+        run: python scraper/pagine.py
+
       # GitHub spegne i lavori programmati dopo 60 giorni senza attività: un piccolo salvataggio a ogni giro lo evita.
       - name: Salva lo stato
         run: |
           git config user.name "dula-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add docs/stato.json
+          git add -A docs
           git diff --cached --quiet || git commit -m "Serate aggiornate"
+          git pull --rebase origin main
           git push
 
       - name: Tieni acceso il lavoro automatico
